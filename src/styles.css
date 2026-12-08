@@ -347,3 +347,105 @@ input, select {
     transition-duration: .01ms !important;
   }
 }
+
+
+/* ETUZA mobile hardening: remove GPU compositing effects and prevent
+   horizontal layout overflow on Android browsers (including Brave). */
+html, body, #root {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  background: #08111f !important;
+}
+*, *::before, *::after {
+  filter: none !important;
+  -webkit-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  mix-blend-mode: normal !important;
+  text-shadow: none !important;
+}
+.app-shell, .main-area, .page-content, .topbar, .sidebar,
+.panel, .stat-card, .profile-card, .quick-panel, .profile-modal,
+.login-screen, .login-panel, .login-art {
+  background-image: none !important;
+  box-shadow: none !important;
+}
+.app-shell { width: 100%; max-width: 100%; min-width: 0; overflow-x: hidden; }
+.main-area { min-width: 0; max-width: 100%; }
+.page-content { min-width: 0; max-width: 1440px; }
+.login-art::before, .art-glow, .glow-a, .glow-b { display: none !important; }
+.topbar, .sidebar { background-color: #0a1525 !important; }
+.panel, .stat-card, .profile-card, .profile-summary > div,
+.session-summary > div, .profile-modal {
+  background-color: #101b2c !important;
+}
+.quick-panel { background-color: #101f2d !important; }
+button, .primary-btn, .secondary-btn, .danger-btn {
+  transform: none !important;
+  transition: none !important;
+}
+@media screen and (max-width: 760px) {
+  html, body, #root, .app-shell, .main-area {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin-left: 0 !important;
+    overflow-x: hidden !important;
+  }
+  .app-shell { display: block !important; }
+  .main-area {
+    display: block !important;
+    padding: 0 0 calc(82px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .topbar {
+    position: relative !important;
+    top: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 60px !important;
+    padding: 0 12px !important;
+    overflow: hidden !important;
+    flex-wrap: nowrap !important;
+  }
+  .crumb { min-width: 0; white-space: nowrap; font-size: 11px; }
+  .top-actions { min-width: 0; gap: 7px; flex: 0 0 auto; }
+  .user-chip { min-width: 0; gap: 6px; }
+  .user-chip b { white-space: nowrap; }
+  .page-content {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 20px 12px 24px !important;
+    margin: 0 !important;
+  }
+  .stat-grid {
+    display: grid !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 9px !important;
+  }
+  .stat-card, .panel, .quick-panel, .profile-card {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .panel { overflow: hidden !important; }
+  .quick-panel { display: flex !important; flex-direction: column !important; }
+  .quick-panel .primary-btn { width: 100% !important; }
+  .sidebar {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 5px 8px env(safe-area-inset-bottom, 0px) !important;
+    z-index: 50 !important;
+    background: #0a1525 !important;
+    border-top: 1px solid rgba(165,186,218,.16) !important;
+  }
+  .nav-list { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  .nav-item { min-width: 0; }
+}
