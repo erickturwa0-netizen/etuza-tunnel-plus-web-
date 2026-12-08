@@ -253,3 +253,97 @@ tr:hover td { background: rgba(137,168,211,.025); }
   .stat-card { padding: 12px; }
   .stat-card > strong { font-size: 20px; }
 }
+
+
+/* Cross-browser stability: avoid GPU-heavy backdrop filters that can produce
+   striped/composited artifacts in Brave and some Android Chromium builds. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  min-height: 100%;
+  background: #08111f;
+}
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+button, input, select {
+  -webkit-appearance: none;
+  appearance: none;
+}
+button {
+  touch-action: manipulation;
+}
+.topbar {
+  background: #0a1525;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.sidebar {
+  background: #0c1727;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.modal-backdrop {
+  background: rgba(1, 7, 15, .92);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.login-art:before {
+  -webkit-mask-image: none;
+  mask-image: none;
+  opacity: .10;
+}
+.art-glow, .glow-a, .glow-b {
+  filter: none;
+}
+.profile-modal {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+input, select {
+  min-width: 0;
+  border-radius: 10px;
+}
+@media (max-width: 760px) {
+  .sidebar {
+    background: #0a1525;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .main-area {
+    min-width: 0;
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+  .topbar {
+    position: relative;
+    z-index: 4;
+  }
+  .page-content {
+    min-width: 0;
+  }
+  .stat-grid, .profile-summary, .session-summary, .profile-grid {
+    min-width: 0;
+  }
+  .quick-panel, .panel, .stat-card, .profile-card {
+    min-width: 0;
+  }
+  .profile-modal {
+    width: 100%;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
