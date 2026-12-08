@@ -19,6 +19,8 @@ type Profile = {
   authoritative_mode: boolean;
   auto_tune: boolean;
   enabled: boolean;
+  access_code_required: boolean;
+  access_grace_seconds: number;
   sort_order: number;
   created_at: string;
 };
@@ -53,6 +55,7 @@ type ProfileForm = {
   authoritative_mode: boolean;
   auto_tune: boolean;
   enabled: boolean;
+  access_code_required: boolean;
 };
 const blankForm: ProfileForm = {
   name: "",
@@ -68,6 +71,7 @@ const blankForm: ProfileForm = {
   authoritative_mode: true,
   auto_tune: true,
   enabled: true,
+  access_code_required: false,
 };
 
 function bytesLabel(value: number): string {
@@ -115,6 +119,7 @@ export default function App() {
   const [accessSettings, setAccessSettings] = useState<AccessSettings>({ id: 1, enabled: false, grace_seconds: 60, updated_at: "", updated_by: null });
   const [accessCodes, setAccessCodes] = useState<AccessCodeRow[]>([]);
   const [codeDuration, setCodeDuration] = useState("3600");
+  const [selectedAccessServerId, setSelectedAccessServerId] = useState("");
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [accessBusy, setAccessBusy] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
@@ -137,7 +142,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -258,6 +263,7 @@ export default function App() {
       authoritative_mode: profile.authoritative_mode,
       auto_tune: profile.auto_tune,
       enabled: profile.enabled,
+      access_code_required: profile.access_code_required,
     });
     setSshPassword("");
     setFormOpen(true);
@@ -292,6 +298,8 @@ export default function App() {
       authoritative_mode: form.authoritative_mode,
       auto_tune: form.auto_tune,
       enabled: form.enabled,
+      access_code_required: form.access_code_required,
+      access_grace_seconds: 25,
       sort_order: editing?.sort_order ?? profiles.length + 1,
       updated_at: new Date().toISOString(),
     };
@@ -351,22 +359,24 @@ export default function App() {
     }
   }
 
-  async function handleAccessGateChange(enabled: boolean) {
+  async function handleServerGateChange(profileId: string, enabled: boolean) {
     if (!supabase || !user) return;
     setAccessBusy(true);
     setErrorText("");
-    const { error } = await supabase.from("vpn_access_settings")
-      .update({ enabled, grace_seconds: 60, updated_at: new Date().toISOString(), updated_by: user.id })
-      .eq("id", 1);
+    const { error } = await supabase.from("server_profiles")
+      .update({ access_code_required: enabled, access_grace_seconds: 25, updated_at: new Date().toISOString() })
+      .eq("id", profileId);
     setAccessBusy(false);
     if (error) {
-      setErrorText("Imeshindikana kubadilisha access gate: " + error.message);
+      setErrorText("Imeshindikana kubadilisha gate ya server: " + error.message);
       return;
     }
-    setAccessSettings((current) => ({ ...current, enabled, grace_seconds: 60, updated_at: new Date().toISOString(), updated_by: user.id }));
+    setProfiles((current) => current.map((profile) => profile.id === profileId
+      ? { ...profile, access_code_required: enabled, access_grace_seconds: 25 }
+      : profile));
     setNotice(enabled
-      ? "Access Code Gate imewashwa. Kila kifaa kisicho na ruhusa kitapewa sekunde 60 mara moja tu."
-      : "Access Code Gate imezimwa. Vifaa havitahitaji code kwa sasa.");
+      ? "Gate imewashwa kwa server hii pekee. Kifaa kitaunganishwa kwa sekunde 25 kabla ya kuombwa code."
+      : "Gate imezimwa kwa server hii pekee. Server nyingine hazijabadilika.");
   }
 
   async function createAccessCode() {
@@ -387,16 +397,19 @@ export default function App() {
       const normalized = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
       const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
       const codeHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
+      const codeServerId = selectedAccessServerId || profiles[0]?.id;
+      if (!codeServerId) throw new Error("Chagua server ambayo code hii itafungua.");
       const redeemBy = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const { error } = await supabase.from("vpn_access_codes").insert({
         code_hash: codeHash,
+        server_profile_id: codeServerId,
         duration_seconds: Number(codeDuration),
         redeem_by: redeemBy,
         created_by: user.id,
       });
       if (error) throw error;
       setGeneratedCode(code);
-      setNotice("Code imetengenezwa. Nakili sasa; haitaonyeshwa tena ukifunga au kurefresh ukurasa.");
+      setNotice("Code ya server uliyochagua imetengenezwa. Itatumika mara moja tu kwenye server hiyo.");
       await loadData();
     } catch (error) {
       setErrorText("Imeshindikana kutengeneza code: " + (error instanceof Error ? error.message : "Database error"));
