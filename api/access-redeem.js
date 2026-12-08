@@ -12,8 +12,10 @@ export default async function handler(req, res) {
   }
   const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
   const deviceId = typeof req.body?.deviceId === "string" ? req.body.deviceId.trim() : "";
-  if (code.length < 10 || code.length > 40 || deviceId.length < 8 || deviceId.length > 128) {
-    return reply(res, 400, { ok: false, error: "Enter a valid code and device identifier." });
+  const serverProfileId = typeof req.body?.serverProfileId === "string" ? req.body.serverProfileId.trim() : "";
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (code.length < 10 || code.length > 40 || deviceId.length < 8 || deviceId.length > 128 || !uuidPattern.test(serverProfileId)) {
+    return reply(res, 400, { ok: false, error: "Enter a valid code, device identifier and server profile." });
   }
   const url = process.env.VITE_SUPABASE_URL;
   const key = process.env.VITE_SUPABASE_ANON_KEY;
@@ -25,6 +27,7 @@ export default async function handler(req, res) {
     const { data, error } = await client.rpc("redeem_vpn_access_code", {
       p_code: code,
       p_device_id: deviceId,
+      p_server_profile_id: serverProfileId,
     });
     if (error) return reply(res, 503, { ok: false, error: "Access code service could not verify this code." });
     if (!data || data.ok !== true) return reply(res, 400, data || { ok: false, error: "Code rejected." });

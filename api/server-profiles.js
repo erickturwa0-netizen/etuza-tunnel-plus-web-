@@ -46,7 +46,7 @@ export default async function handler(req, res) {
   // This endpoint deliberately returns enabled profiles to VPN clients.
   const { data, error } = await client
     .from("server_profiles")
-    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,authoritative_mode,auto_tune,enabled,sort_order")
+    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,authoritative_mode,auto_tune,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
     .order("sort_order", { ascending: true });
 
@@ -68,6 +68,8 @@ export default async function handler(req, res) {
       authoritative_mode: profile.authoritative_mode,
       auto_tune: profile.auto_tune,
       enabled: profile.enabled,
+      access_code_required: profile.access_code_required,
+      access_grace_seconds: profile.access_grace_seconds,
     }));
     return reply(res, 200, { profiles });
   } catch {
