@@ -38,7 +38,7 @@ type VpnSession = {
 };
 type UsageRow = { bytes_up: number | null; bytes_down: number | null };
 type AccessSettings = { id: number; enabled: boolean; grace_seconds: number; updated_at: string; updated_by: string | null };
-type AccessCodeRow = { id: string; duration_seconds: number; redeem_by: string; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
+type AccessCodeRow = { id: string; server_profile_id: string | null; duration_seconds: number; redeem_by: string; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
 type ProfileForm = {
   name: string;
   tunnel_type: string;
@@ -141,7 +141,7 @@ export default function App() {
       supabase.from("usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
-      supabase.from("vpn_access_codes").select("id,duration_seconds,redeem_by,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
+      supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
     ]);
     if (profileResult.error || usageResult.error || sessionResult.error) {
       const firstError = profileResult.error || usageResult.error || sessionResult.error;
@@ -532,8 +532,8 @@ export default function App() {
               </div>
 
               <section className="access-overview panel">
-                <div><div className="eyebrow">CONNECTION PROTECTION</div><h2>Access Code Gate</h2><p>{accessSettings.enabled ? "Imewashwa: kila kifaa kisicho na code kinapata sekunde 60 mara moja tu." : "Imezimwa: vifaa vinaweza kuunganika bila access code."}</p></div>
-                <div className="access-overview-action"><span className={accessSettings.enabled ? "pill enabled" : "pill disabled"}>{accessSettings.enabled ? "PROTECTION ON" : "PROTECTION OFF"}</span><button className="secondary-btn" onClick={() => setView("access")}>Manage access <Icon name="arrow" /></button></div>
+                <div><div className="eyebrow">SERVER CONNECTION PROTECTION</div><h2>Per-server Access Code Gate</h2><p>{profiles.filter((profile) => profile.access_code_required).length} server(s) zinahitaji code; kila server ina ruhusa na muda wake tofauti.</p></div>
+                <div className="access-overview-action"><span className="pill enabled">{profiles.filter((profile) => profile.access_code_required).length} GATES ON</span><button className="secondary-btn" onClick={() => setView("access")}>Manage access <Icon name="arrow" /></button></div>
               </section>
               <section className="panel">
                 <div className="panel-head"><div><h2>Recent connections</h2><p>Vifaa vilivyoonekana kwenye VPN sessions</p></div><button className="text-btn" onClick={() => setView("sessions")}>View all <Icon name="arrow" /></button></div>
@@ -550,49 +550,52 @@ export default function App() {
             <>
               <div className="page-heading"><div><div className="eyebrow">TUNNEL CONFIGURATION</div><h1>Server profiles</h1><p>Hifadhi taarifa za DNSTT + SSH na Slipstream + SSH.</p></div><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add profile</button></div>
               <div className="profile-summary"><div><span>All profiles</span><b>{profiles.length}</b></div><div><span>Enabled</span><b>{profiles.filter((p) => p.enabled).length}</b></div><div><span>DNSTT + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("dnstt")).length}</b></div><div><span>Slipstream + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("slipstream")).length}</b></div></div>
-              {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH au Slipstream + SSH.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}><Icon name="server" /></div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
+              {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH au Slipstream + SSH.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}><Icon name="server" /></div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></div><div className="server-gate-row"><div><b>Access Code Gate</b><small>25-second connection grace</small></div><label className="gate-toggle"><input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} /><span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b></label></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
             </>
           )}
 
           {view === "access" && (
             <>
-              <div className="page-heading"><div><div className="eyebrow">DEVICE AUTHORIZATION</div><h1>Access control</h1><p>Dhibiti nani anaweza kutumia ETUZA VPN na muda wa ruhusa ya kila kifaa.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> Refresh</button></div>
+              <div className="page-heading"><div><div className="eyebrow">SERVER-SCOPED AUTHORIZATION</div><h1>Access control</h1><p>Kila server ina toggle yake. Gate ikiwashwa, kifaa kitaunganishwa kwa sekunde 25 tu kabla ya kuombwa code.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> Refresh</button></div>
               <section className="panel access-gate-panel">
-                <div className="access-gate-heading">
-                  <div><div className="eyebrow">GLOBAL CONNECTION GATE</div><h2>Require one-time access code</h2><p>Unapowasha, kifaa kipya au kisicho na ruhusa kina dakika 1 tu ya kuingiza code. Muda huu hauanzi upya app ikifungwa au simu ikirestart.</p></div>
-                  <label className="gate-toggle" aria-label="Enable access code gate">
-                    <input type="checkbox" checked={accessSettings.enabled} disabled={accessBusy} onChange={(e) => void handleAccessGateChange(e.target.checked)} />
-                    <span className="gate-toggle-track"><i /></span><b>{accessSettings.enabled ? "ON" : "OFF"}</b>
-                  </label>
+                <div className="access-gate-heading"><div><div className="eyebrow">INDEPENDENT SERVER GATES</div><h2>Server protection switches</h2><p>Kuzima au kuwasha gate ya server moja hakuathiri server nyingine. Ruhusa iliyotolewa inaendelea hadi muda wake uishe hata toggle ikibadilishwa.</p></div></div>
+                <div className="access-code-list">
+                  {profiles.map((profile) => <div className="access-code-row" key={profile.id}>
+                    <div><b>{profile.name}</b><span>{profile.host}:{profile.port} · {profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : "DNSTT + SSH"}</span><small>Grace period: 25 seconds · {profile.access_code_required ? "Code required" : "Open access"}</small></div>
+                    <label className="gate-toggle" aria-label={"Access code gate for " + profile.name}>
+                      <input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} />
+                      <span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b>
+                    </label>
+                  </div>)}
+                  {!profiles.length && <div className="table-empty"><b>Hakuna server bado</b><span>Ongeza server profile kwanza ili kuweka access gate yake.</span></div>}
                 </div>
-                <div className="access-facts">
-                  <div><span>Gate status</span><b className={accessSettings.enabled ? "gate-on" : "gate-off"}>{accessSettings.enabled ? "Protected" : "Open access"}</b></div>
-                  <div><span>First connection grace</span><b>60 seconds, once per device</b></div>
-                  <div><span>Code redemption</span><b>One device, one use</b></div>
-                  <div><span>Code expires after</span><b>24 hours if not redeemed</b></div>
-                </div>
-                <div className="access-warning"><Icon name="shield" /><span>Code ikishatumika, inafungwa kwa device ID ya simu hiyo na haiwezi kutumika tena. Unaweza pia kuondoa ruhusa ya kifaa kilichokwishaidhinishwa. Kumbuka: hii inalinda ETUZA APK rasmi; SSH credentials za pamoja zikiwekwa kwenye app nyingine zinaweza kupita gate hii.</span></div>
               </section>
               <div className="access-columns">
                 <section className="panel access-create-panel">
-                  <div className="eyebrow">ISSUE AUTHORIZATION</div><h2>Generate one-time code</h2><p>Chagua muda ambao kifaa kitaruhusiwa kutumia VPN baada ya kuingiza code.</p>
+                  <div className="eyebrow">ISSUE SERVER AUTHORIZATION</div><h2>Generate one-time code</h2><p>Code itafungua server moja tu na kifaa kimoja tu. Ikikubaliwa mara ya kwanza inakuwa USED moja kwa moja.</p>
+                  <label className="access-field">Server profile
+                    <select value={selectedAccessServerId || profiles[0]?.id || ""} onChange={(e) => setSelectedAccessServerId(e.target.value)}>
+                      {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}{profile.access_code_required ? " · Gate ON" : " · Gate OFF"}</option>)}
+                    </select>
+                  </label>
                   <label className="access-field">Access duration
                     <select value={codeDuration} onChange={(e) => setCodeDuration(e.target.value)}>
                       <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
                     </select>
                   </label>
-                  <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
-                  {generatedCode && <div className="generated-code"><span>NEW CODE — COPY IT NOW</span><strong>{generatedCode}</strong><button className="secondary-btn small" onClick={() => void copyGeneratedCode()}><Icon name="check" /> Copy code</button><small>Code hii itaonyeshwa mara moja tu. Ikiwa utaifunga paneli au kurefresh, itabidi utengeneze nyingine.</small></div>}
+                  <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy || !profiles.length}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
+                  {generatedCode && <div className="generated-code"><span>NEW CODE — COPY IT NOW</span><strong>{generatedCode}</strong><button className="secondary-btn small" onClick={() => void copyGeneratedCode()}><Icon name="check" /> Copy code</button><small>Code itaweza kutumika mara moja tu kwa server uliyochagua. Baada ya redemption haitatumika tena.</small></div>}
                 </section>
                 <section className="panel access-codes-panel">
-                  <div className="panel-head"><div><h2>Recent access codes</h2><p>Code hazionyeshi tena plaintext baada ya kutengenezwa.</p></div></div>
+                  <div className="panel-head"><div><h2>Recent access codes</h2><p>Code zimefungwa kwa server na hazionyeshi plaintext baada ya kutengenezwa.</p></div></div>
                   {accessCodes.length === 0 ? <div className="table-empty"><b>No access codes yet</b><span>Codes utakazotengeneza zitaonekana hapa.</span></div> : <div className="access-code-list">{accessCodes.map((code) => {
                     const state = code.revoked_at ? "Revoked" : code.used_at ? "Used" : new Date(code.redeem_by).getTime() <= Date.now() ? "Expired" : "Ready";
+                    const serverName = profiles.find((profile) => profile.id === code.server_profile_id)?.name || "Unknown server";
                     const minutes = code.duration_seconds / 60;
                     const hours = code.duration_seconds / 3600;
                     const durationLabel = minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
                     return <div className="access-code-row" key={code.id}>
-                      <div><b>{durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
+                      <div><b>{serverName} · {durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
                       <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke code</button>}{state === "Used" && <button className="danger-btn small" onClick={() => void revokeDeviceAccess(code.id)}>Revoke device</button>}</div>
                     </div>;
                   })}</div>}
@@ -634,6 +637,7 @@ export default function App() {
                 <label className="toggle-row"><span><b>Authoritative mode</b><small>Enable authoritative DNS mode</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Auto-tune</b><small>Allow automatic tunnel tuning</small></span><input type="checkbox" checked={form.auto_tune} onChange={(e) => setForm({ ...form, auto_tune: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Profile enabled</b><small>Make profile visible to authenticated apps</small></span><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /></label>
+                <label className="toggle-row"><span><b>Require one-time access code</b><small>After 25 seconds, stop and request a code for this server only</small></span><input type="checkbox" checked={form.access_code_required} onChange={(e) => setForm({ ...form, access_code_required: e.target.checked })} /></label>
               </div>
               <div className="modal-actions"><button type="button" className="secondary-btn" onClick={() => { setFormOpen(false); setSshPassword(""); }}>Cancel</button><button type="submit" className="primary-btn" disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Save profile"}<Icon name="check" /></button></div>
             </form>
