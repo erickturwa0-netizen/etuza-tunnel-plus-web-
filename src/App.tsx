@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
-type View = "overview" | "servers" | "sessions";
+type View = "overview" | "servers" | "sessions" | "access";
 type Profile = {
   id: string;
   name: string;
@@ -37,6 +37,8 @@ type VpnSession = {
   server_profile_id: string | null;
 };
 type UsageRow = { bytes_up: number | null; bytes_down: number | null };
+type AccessSettings = { id: number; enabled: boolean; grace_seconds: number; updated_at: string; updated_by: string | null };
+type AccessCodeRow = { id: string; duration_seconds: number; redeem_by: string; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
 type ProfileForm = {
   name: string;
   tunnel_type: string;
@@ -110,6 +112,11 @@ export default function App() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [sessions, setSessions] = useState<VpnSession[]>([]);
   const [usage, setUsage] = useState<UsageRow[]>([]);
+  const [accessSettings, setAccessSettings] = useState<AccessSettings>({ id: 1, enabled: false, grace_seconds: 60, updated_at: "", updated_by: null });
+  const [accessCodes, setAccessCodes] = useState<AccessCodeRow[]>([]);
+  const [codeDuration, setCodeDuration] = useState("86400");
+  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [accessBusy, setAccessBusy] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [loginEmail, setLoginEmail] = useState("erickturwa108@gmail.com");
   const [loginPassword, setLoginPassword] = useState("");
@@ -129,10 +136,12 @@ export default function App() {
   const loadData = useCallback(async () => {
     if (!supabase) return;
     setLoadingData(true);
-    const [profileResult, usageResult, sessionResult] = await Promise.all([
+    const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
       supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
+      supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
+      supabase.from("vpn_access_codes").select("id,duration_seconds,redeem_by,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
     ]);
     if (profileResult.error || usageResult.error || sessionResult.error) {
       const firstError = profileResult.error || usageResult.error || sessionResult.error;
@@ -143,6 +152,8 @@ export default function App() {
     setProfiles((profileResult.data || []) as Profile[]);
     setUsage((usageResult.data || []) as UsageRow[]);
     setSessions((sessionResult.data || []) as VpnSession[]);
+    if (accessSettingsResult.data) setAccessSettings(accessSettingsResult.data as AccessSettings);
+    setAccessCodes((accessCodesResult.data || []) as AccessCodeRow[]);
     setLoadingData(false);
   }, []);
 
@@ -340,6 +351,81 @@ export default function App() {
     }
   }
 
+  async function handleAccessGateChange(enabled: boolean) {
+    if (!supabase || !user) return;
+    setAccessBusy(true);
+    setErrorText("");
+    const { error } = await supabase.from("vpn_access_settings")
+      .update({ enabled, grace_seconds: 60, updated_at: new Date().toISOString(), updated_by: user.id })
+      .eq("id", 1);
+    setAccessBusy(false);
+    if (error) {
+      setErrorText("Imeshindikana kubadilisha access gate: " + error.message);
+      return;
+    }
+    setAccessSettings((current) => ({ ...current, enabled, grace_seconds: 60, updated_at: new Date().toISOString(), updated_by: user.id }));
+    setNotice(enabled
+      ? "Access Code Gate imewashwa. Kila kifaa kisicho na ruhusa kitapewa sekunde 60 mara moja tu."
+      : "Access Code Gate imezimwa. Vifaa havitahitaji code kwa sasa.");
+  }
+
+  async function createAccessCode() {
+    if (!supabase || !user) return;
+    if (!window.crypto?.subtle) {
+      setErrorText("Browser hii haiwezi kutengeneza code salama. Tumia browser ya kisasa yenye HTTPS.");
+      return;
+    }
+    setAccessBusy(true);
+    setErrorText("");
+    try {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const random = new Uint8Array(12);
+      window.crypto.getRandomValues(random);
+      const raw = Array.from(random, (value) => alphabet[value & 31]).join("");
+      const code = "ETZ-" + raw.slice(0, 4) + "-" + raw.slice(4, 8) + "-" + raw.slice(8, 12);
+      const normalized = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+      const codeHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
+      const redeemBy = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const { error } = await supabase.from("vpn_access_codes").insert({
+        code_hash: codeHash,
+        duration_seconds: Number(codeDuration),
+        redeem_by: redeemBy,
+        created_by: user.id,
+      });
+      if (error) throw error;
+      setGeneratedCode(code);
+      setNotice("Code imetengenezwa. Nakili sasa; haitaonyeshwa tena ukifunga au kurefresh ukurasa.");
+      await loadData();
+    } catch (error) {
+      setErrorText("Imeshindikana kutengeneza code: " + (error instanceof Error ? error.message : "Database error"));
+    } finally {
+      setAccessBusy(false);
+    }
+  }
+
+  async function copyGeneratedCode() {
+    if (!generatedCode) return;
+    try {
+      await navigator.clipboard.writeText(generatedCode);
+      setNotice("Code imenakiliwa.");
+    } catch {
+      setErrorText("Browser haikuruhusu kunakili. Chagua code kwenye skrini na uinakili mwenyewe.");
+    }
+  }
+
+  async function revokeAccessCode(codeId: string) {
+    if (!supabase) return;
+    const { error } = await supabase.from("vpn_access_codes")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("id", codeId).is("used_at", null).is("revoked_at", null);
+    if (error) setErrorText("Imeshindikana kufuta code: " + error.message);
+    else {
+      setNotice("Code imefutwa na haiwezi kutumika.");
+      await loadData();
+    }
+  }
+
   if (!isSupabaseConfigured || !supabase) {
     return <main className="setup-screen"><div className="setup-card"><div className="brand-mark">E</div><p className="eyebrow">ETUZA TUNNEL PLUS</p><h1>Supabase haijaunganishwa</h1><p>Weka VITE_SUPABASE_URL na VITE_SUPABASE_ANON_KEY kwenye Vercel Environment Variables, kisha redeploy.</p></div></main>;
   }
@@ -388,6 +474,7 @@ export default function App() {
           <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}><Icon name="grid" /> Overview</button>
           <button className={view === "servers" ? "nav-item active" : "nav-item"} onClick={() => setView("servers")}><Icon name="server" /> Server profiles <span className="nav-count">{profiles.length}</span></button>
           <button className={view === "sessions" ? "nav-item active" : "nav-item"} onClick={() => setView("sessions")}><Icon name="device" /> Connected devices <span className="nav-count">{activeSessions.length}</span></button>
+          <button className={view === "access" ? "nav-item active" : "nav-item"} onClick={() => setView("access")}><Icon name="lock" /> Access control</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="secure-box"><div className="secure-icon"><Icon name="shield" /></div><div><b>Protected access</b><span>Admin session active</span></div><i /></div>
@@ -398,7 +485,7 @@ export default function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : "Connected devices"}</div>
+          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : "Access control"}</div>
           <div className="top-actions">
             <button className="icon-btn" onClick={() => void loadData()} title="Refresh data" disabled={loadingData}><Icon name="refresh" /></button>
             <div className="user-chip"><div className="avatar">EA</div><div><b>ETUZA ADMIN</b><span>{user.email}</span></div><i className="online-dot" /></div>
@@ -419,6 +506,10 @@ export default function App() {
                 <div className="stat-card"><div className="stat-top"><span>VPN sessions</span><div className="stat-icon purple"><Icon name="globe" /></div></div><strong>{sessions.length}</strong><small>Latest recorded sessions</small><div className="stat-foot">Last activity: {dateLabel(sessions[0]?.last_seen_at || sessions[0]?.connected_at)}</div></div>
               </div>
 
+              <section className="access-overview panel">
+                <div><div className="eyebrow">CONNECTION PROTECTION</div><h2>Access Code Gate</h2><p>{accessSettings.enabled ? "Imewashwa: kila kifaa kisicho na code kinapata sekunde 60 mara moja tu." : "Imezimwa: vifaa vinaweza kuunganika bila access code."}</p></div>
+                <div className="access-overview-action"><span className={accessSettings.enabled ? "pill enabled" : "pill disabled"}>{accessSettings.enabled ? "PROTECTION ON" : "PROTECTION OFF"}</span><button className="secondary-btn" onClick={() => setView("access")}>Manage access <Icon name="arrow" /></button></div>
+              </section>
               <section className="panel">
                 <div className="panel-head"><div><h2>Recent connections</h2><p>Vifaa vilivyoonekana kwenye VPN sessions</p></div><button className="text-btn" onClick={() => setView("sessions")}>View all <Icon name="arrow" /></button></div>
                 <SessionTable sessions={sessions.slice(0, 6)} profiles={profiles} />
@@ -435,6 +526,52 @@ export default function App() {
               <div className="page-heading"><div><div className="eyebrow">TUNNEL CONFIGURATION</div><h1>Server profiles</h1><p>Hifadhi taarifa za DNSTT + SSH na Slipstream + SSH.</p></div><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add profile</button></div>
               <div className="profile-summary"><div><span>All profiles</span><b>{profiles.length}</b></div><div><span>Enabled</span><b>{profiles.filter((p) => p.enabled).length}</b></div><div><span>DNSTT + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("dnstt")).length}</b></div><div><span>Slipstream + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("slipstream")).length}</b></div></div>
               {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH au Slipstream + SSH.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}><Icon name="server" /></div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
+            </>
+          )}
+
+          {view === "access" && (
+            <>
+              <div className="page-heading"><div><div className="eyebrow">DEVICE AUTHORIZATION</div><h1>Access control</h1><p>Dhibiti nani anaweza kutumia ETUZA VPN na muda wa ruhusa ya kila kifaa.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> Refresh</button></div>
+              <section className="panel access-gate-panel">
+                <div className="access-gate-heading">
+                  <div><div className="eyebrow">GLOBAL CONNECTION GATE</div><h2>Require one-time access code</h2><p>Unapowasha, kifaa kipya au kisicho na ruhusa kina dakika 1 tu ya kuingiza code. Muda huu hauanzi upya app ikifungwa au simu ikirestart.</p></div>
+                  <label className="gate-toggle" aria-label="Enable access code gate">
+                    <input type="checkbox" checked={accessSettings.enabled} disabled={accessBusy} onChange={(e) => void handleAccessGateChange(e.target.checked)} />
+                    <span className="gate-toggle-track"><i /></span><b>{accessSettings.enabled ? "ON" : "OFF"}</b>
+                  </label>
+                </div>
+                <div className="access-facts">
+                  <div><span>Gate status</span><b className={accessSettings.enabled ? "gate-on" : "gate-off"}>{accessSettings.enabled ? "Protected" : "Open access"}</b></div>
+                  <div><span>First connection grace</span><b>60 seconds, once per device</b></div>
+                  <div><span>Code redemption</span><b>One device, one use</b></div>
+                  <div><span>Code expires after</span><b>24 hours if not redeemed</b></div>
+                </div>
+                <div className="access-warning"><Icon name="shield" /><span>Code ikishatumika, inafungwa kwa device ID ya simu hiyo. Mtu mwingine hawezi kuitumia tena. Ruhusa inaisha kulingana na muda uliouchagua hapa chini.</span></div>
+              </section>
+              <div className="access-columns">
+                <section className="panel access-create-panel">
+                  <div className="eyebrow">ISSUE AUTHORIZATION</div><h2>Generate one-time code</h2><p>Chagua muda ambao kifaa kitaruhusiwa kutumia VPN baada ya kuingiza code.</p>
+                  <label className="access-field">Access duration
+                    <select value={codeDuration} onChange={(e) => setCodeDuration(e.target.value)}>
+                      <option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
+                    </select>
+                  </label>
+                  <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
+                  {generatedCode && <div className="generated-code"><span>NEW CODE — COPY IT NOW</span><strong>{generatedCode}</strong><button className="secondary-btn small" onClick={() => void copyGeneratedCode()}><Icon name="check" /> Copy code</button><small>Code hii itaonyeshwa mara moja tu. Ikiwa utaifunga paneli au kurefresh, itabidi utengeneze nyingine.</small></div>}
+                </section>
+                <section className="panel access-codes-panel">
+                  <div className="panel-head"><div><h2>Recent access codes</h2><p>Code hazionyeshi tena plaintext baada ya kutengenezwa.</p></div></div>
+                  {accessCodes.length === 0 ? <div className="table-empty"><b>No access codes yet</b><span>Codes utakazotengeneza zitaonekana hapa.</span></div> : <div className="access-code-list">{accessCodes.map((code) => {
+                    const state = code.revoked_at ? "Revoked" : code.used_at ? "Used" : new Date(code.redeem_by).getTime() <= Date.now() ? "Expired" : "Ready";
+                    const hours = code.duration_seconds / 3600;
+                    const durationLabel = hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
+                    return <div className="access-code-row" key={code.id}>
+                      <div><b>{durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
+                      <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke</button>}</div>
+                    </div>;
+                  })}</div>}
+                </section>
+              </div>
             </>
           )}
 

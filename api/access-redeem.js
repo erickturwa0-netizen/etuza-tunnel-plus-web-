@@ -1,0 +1,35 @@
+import { createClient } from "@supabase/supabase-js";
+
+function reply(res, status, body) {
+  res.setHeader("Cache-Control", "no-store, private");
+  return res.status(status).json(body);
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return reply(res, 405, { ok: false, error: "Method not allowed" });
+  }
+  const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+  const deviceId = typeof req.body?.deviceId === "string" ? req.body.deviceId.trim() : "";
+  if (code.length < 10 || code.length > 40 || deviceId.length < 8 || deviceId.length > 128) {
+    return reply(res, 400, { ok: false, error: "Enter a valid code and device identifier." });
+  }
+  const url = process.env.VITE_SUPABASE_URL;
+  const key = process.env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !key) return reply(res, 503, { ok: false, error: "Access code service is not configured." });
+  try {
+    const client = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await client.rpc("redeem_vpn_access_code", {
+      p_code: code,
+      p_device_id: deviceId,
+    });
+    if (error) return reply(res, 503, { ok: false, error: "Access code service could not verify this code." });
+    if (!data || data.ok !== true) return reply(res, 400, data || { ok: false, error: "Code rejected." });
+    return reply(res, 200, data);
+  } catch {
+    return reply(res, 503, { ok: false, error: "Access code service unavailable. Try again." });
+  }
+}
