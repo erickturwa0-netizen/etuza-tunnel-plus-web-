@@ -379,10 +379,11 @@ export default function App() {
     setErrorText("");
     try {
       const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      const random = new Uint8Array(12);
+      const random = new Uint8Array(24);
       window.crypto.getRandomValues(random);
       const raw = Array.from(random, (value) => alphabet[value & 31]).join("");
-      const code = "ETZ-" + raw.slice(0, 4) + "-" + raw.slice(4, 8) + "-" + raw.slice(8, 12);
+      const groups = raw.match(/.{4}/g) ?? [raw];
+      const code = "ETZ-" + groups.join("-");
       const normalized = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
       const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
       const codeHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
@@ -424,6 +425,30 @@ export default function App() {
       setNotice("Code imefutwa na haiwezi kutumika.");
       await loadData();
     }
+  }
+
+  async function revokeDeviceAccess(codeId: string) {
+    if (!supabase) return;
+    const revokedAt = new Date().toISOString();
+    const { data, error } = await supabase.from("vpn_device_access")
+      .update({ access_expires_at: revokedAt, updated_at: revokedAt })
+      .eq("redeemed_code_id", codeId).select("device_id").maybeSingle();
+    if (error) {
+      setErrorText("Imeshindikana kusimamisha kifaa: " + error.message);
+      return;
+    }
+    if (!data) {
+      setErrorText("Hakuna ruhusa hai iliyopatikana kwa code hii.");
+      return;
+    }
+    const { error: codeError } = await supabase.from("vpn_access_codes")
+      .update({ revoked_at: revokedAt }).eq("id", codeId);
+    if (codeError) {
+      setErrorText("Kifaa kimezuiwa, lakini hali ya code haikuweza kusasishwa: " + codeError.message);
+      return;
+    }
+    setNotice("Ruhusa ya kifaa " + data.device_id + " imeondolewa. App itakatwa kwenye ukaguzi unaofuata wa access policy.");
+    await loadData();
   }
 
   if (!isSupabaseConfigured || !supabase) {
@@ -546,7 +571,7 @@ export default function App() {
                   <div><span>Code redemption</span><b>One device, one use</b></div>
                   <div><span>Code expires after</span><b>24 hours if not redeemed</b></div>
                 </div>
-                <div className="access-warning"><Icon name="shield" /><span>Code ikishatumika, inafungwa kwa device ID ya simu hiyo. Mtu mwingine hawezi kuitumia tena. Ruhusa inaisha kulingana na muda uliouchagua hapa chini.</span></div>
+                <div className="access-warning"><Icon name="shield" /><span>Code ikishatumika, inafungwa kwa device ID ya simu hiyo na haiwezi kutumika tena. Unaweza pia kuondoa ruhusa ya kifaa kilichokwishaidhinishwa. Kumbuka: hii inalinda ETUZA APK rasmi; SSH credentials za pamoja zikiwekwa kwenye app nyingine zinaweza kupita gate hii.</span></div>
               </section>
               <div className="access-columns">
                 <section className="panel access-create-panel">
@@ -567,7 +592,7 @@ export default function App() {
                     const durationLabel = hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
                     return <div className="access-code-row" key={code.id}>
                       <div><b>{durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
-                      <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke</button>}</div>
+                      <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke code</button>}{state === "Used" && <button className="danger-btn small" onClick={() => void revokeDeviceAccess(code.id)}>Revoke device</button>}</div>
                     </div>;
                   })}</div>}
                 </section>
