@@ -32,3 +32,18 @@ The server_profiles table also needs an integer ssh_port column (default 22). It
 - Never put a Supabase service-role/secret key in a VITE_ variable.
 - SSH passwords are encrypted in the Vercel server API using AES-256-GCM before being stored in `server_profiles.ssh_password_enc`. The encryption key is the server-only `SSH_SECRET_ENCRYPTION_KEY`; never prefix it with `VITE_` and never expose it to browsers. Admins may save or rotate a password; leaving the field blank while editing keeps the current password. Authenticated users can retrieve the decrypted password only for enabled profiles through `/api/ssh-secret`.
 - Profile records contain non-secret server settings and the SSH username/port only.
+
+
+## VPN app API
+
+Authenticated VPN clients can retrieve enabled server profiles from:
+
+`GET /api/server-profiles`
+
+Send the signed-in Supabase access token as:
+
+`Authorization: Bearer <access_token>`
+
+The response contains the enabled profile fields and the SSH password decrypted only on the server for delivery over HTTPS to the authenticated client. The endpoint is not public; Supabase Auth and row-level security apply. Responses are marked `Cache-Control: no-store`.
+
+For a single saved SSH credential, the authenticated `GET /api/ssh-secret?profileId=<uuid>` endpoint is also available. Admins can save/clear a password using POST/DELETE on that endpoint with a JSON body containing `profileId`; POST also requires `password`.
