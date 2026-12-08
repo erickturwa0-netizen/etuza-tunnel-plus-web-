@@ -127,7 +127,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult] = await Promise.all([
-      supabase.from("server_profiles").select("*").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
     ]);
@@ -272,19 +272,48 @@ export default function App() {
       updated_at: new Date().toISOString(),
     };
     const result = editing
-      ? await supabase.from("server_profiles").update(payload).eq("id", editing.id)
-      : await supabase.from("server_profiles").insert(payload);
-    setBusy(false);
+      ? await supabase.from("server_profiles").update(payload).eq("id", editing.id).select("id").single()
+      : await supabase.from("server_profiles").insert(payload).select("id").single();
     if (result.error) {
+      setBusy(false);
       setErrorText("Haikuweza kuhifadhi profile: " + result.error.message);
       return;
     }
+    const profileId = editing?.id || result.data?.id;
+    if (sshPassword.trim() && profileId) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session) {
+        setBusy(false);
+        setErrorText("Session imeisha. Ingia tena kabla ya kuhifadhi password ya SSH.");
+        return;
+      }
+      try {
+        const response = await fetch("/api/ssh-secret", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + sessionData.session.access_token,
+          },
+          body: JSON.stringify({ profileId, password: sshPassword }),
+        });
+        const responseBody = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setBusy(false);
+          setErrorText("Profile imehifadhiwa, lakini password ya SSH haikuhifadhiwa: " + (responseBody.error || "Server error"));
+          return;
+        }
+      } catch {
+        setBusy(false);
+        setErrorText("Profile imehifadhiwa, lakini server haikupatikana kuhifadhi password ya SSH. Jaribu tena.");
+        return;
+      }
+    }
+    setBusy(false);
     setFormOpen(false);
     setSshPassword("");
-    setNotice(editing ? "Profile imesasishwa." : "Profile mpya imehifadhiwa.");
-    if (sshPassword.trim()) {
-      setNotice((editing ? "Profile imesasishwa. " : "Profile imehifadhiwa. ") + "Password ya SSH haijahifadhiwa kwenye database kwa usalama.");
-    }
+    setNotice(sshPassword.trim()
+      ? (editing ? "Profile imesasishwa; password ya SSH imesimbwa na kuhifadhiwa salama." : "Profile na password ya SSH vimehifadhiwa salama.")
+      : (editing ? "Profile imesasishwa." : "Profile mpya imehifadhiwa."));
     await loadData();
   }
 
@@ -421,9 +450,9 @@ export default function App() {
                 <label>DNS transport<select value={form.dns_transport} onChange={(e) => setForm({ ...form, dns_transport: e.target.value })}><option value="udp">UDP</option><option value="tcp">TCP</option><option value="dot">DNS over TLS (DoT)</option><option value="doh">DNS over HTTPS (DoH)</option></select></label>
                 <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder="8.8.8.8:53" /></label>
                 <label>SSH username<input value={form.ssh_username} onChange={(e) => setForm({ ...form, ssh_username: e.target.value })} placeholder="username" /></label>
-                <label>SSH password<input type="password" autoComplete="new-password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder="Session only — not saved" /></label>
+                <label>SSH password<input type="password" autoComplete="new-password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={editing ? "Blank = keep saved password" : "Enter SSH password"} /></label>
               </div>
-              <div className="security-note"><Icon name="lock" /><span><b>SSH password is not stored.</b> Kwa sasa nenosiri hili linabaki kwenye fomu hii tu na halitumwi kwenye database. Tumia password kwenye sehemu salama ya app/server mpaka encrypted vault iwekwe.</span></div>
+              <div className="security-note"><Icon name="lock" /><span><b>Encrypted SSH credential storage.</b> Password inasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Haionekani kama plain text kwenye database; ukihariri profile, acha sehemu hii wazi ili kubakiza password iliyopo.</span></div>
               <div className="toggle-grid">
                 <label className="toggle-row"><span><b>Authoritative mode</b><small>Enable authoritative DNS mode</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Auto-tune</b><small>Allow automatic tunnel tuning</small></span><input type="checkbox" checked={form.auto_tune} onChange={(e) => setForm({ ...form, auto_tune: e.target.checked })} /></label>
