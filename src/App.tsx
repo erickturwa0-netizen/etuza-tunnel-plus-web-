@@ -137,6 +137,7 @@ export default function App() {
   const totalUp = useMemo(() => usage.reduce((sum, row) => sum + Number(row.bytes_up || 0), 0), [usage]);
   const totalDown = useMemo(() => usage.reduce((sum, row) => sum + Number(row.bytes_down || 0), 0), [usage]);
   const totalTraffic = totalUp + totalDown;
+  const selectedCodeServer = profiles.find((profile) => profile.id === selectedAccessServerId) || profiles[0];
 
   const loadData = useCallback(async () => {
     if (!supabase) return;
@@ -397,8 +398,9 @@ export default function App() {
       const normalized = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
       const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
       const codeHash = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
-      const codeServerId = selectedAccessServerId || profiles[0]?.id;
+      const codeServerId = selectedCodeServer?.id;
       if (!codeServerId) throw new Error("Chagua server ambayo code hii itafungua.");
+      if (!selectedCodeServer?.access_code_required) throw new Error("Washa Access Code Gate ya server hii kwanza.");
       const redeemBy = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const { error } = await supabase.from("vpn_access_codes").insert({
         code_hash: codeHash,
@@ -596,7 +598,8 @@ export default function App() {
                       <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
                     </select>
                   </label>
-                  <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy || !profiles.length}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
+                  {!selectedCodeServer?.access_code_required && <small className="muted">Washa gate ya server uliyochagua kwanza ili uweze kutengeneza code.</small>}
+                  <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy || !selectedCodeServer?.access_code_required}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
                   {generatedCode && <div className="generated-code"><span>NEW CODE — COPY IT NOW</span><strong>{generatedCode}</strong><button className="secondary-btn small" onClick={() => void copyGeneratedCode()}><Icon name="check" /> Copy code</button><small>Code itaweza kutumika mara moja tu kwa server uliyochagua. Baada ya redemption haitatumika tena.</small></div>}
                 </section>
                 <section className="panel access-codes-panel">
