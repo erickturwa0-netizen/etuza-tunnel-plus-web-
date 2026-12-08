@@ -179,6 +179,10 @@ tr:hover td { background: rgba(137,168,211,.025); }
 .profile-details span, .profile-details b { display: block; }
 .profile-details span { margin-bottom: 5px; color: #70849d; font-size: 9px; }
 .profile-details b { color: #c6d4e5; font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
+.server-gate-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:13px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:rgba(8,19,33,.55); }
+.server-gate-row>div>b,.server-gate-row>div>small { display:block; }
+.server-gate-row>div>b { color:#dce8f6; font-size:11px; }
+.server-gate-row>div>small { color:#8295ad; font-size:9px; margin-top:4px; }
 .profile-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .empty-state { min-height: 300px; margin-top: 10px; border-radius: 14px; border: 1px dashed rgba(151,181,218,.2); background: rgba(16,27,44,.45); }
 .empty-state h3 { margin: 14px 0 0; color: #e0eaf7; font-size: 16px; }
