@@ -30,5 +30,5 @@ The server_profiles table also needs an integer ssh_port column (default 22). It
 ## Security notes
 - Admin access is checked from Supabase auth app_metadata.role = admin. Database RLS remains the final authorization layer.
 - Never put a Supabase service-role/secret key in a VITE_ variable.
-- The SSH password field is intentionally session-only and is not written to Postgres. Do not store SSH passwords as plain text in server_profiles. A server-side encrypted secrets vault is needed before persistent password storage can be enabled.
+- SSH passwords are encrypted in the Vercel server API using AES-256-GCM before being stored in `server_profiles.ssh_password_enc`. The encryption key is the server-only `SSH_SECRET_ENCRYPTION_KEY`; never prefix it with `VITE_` and never expose it to browsers. Admins may save or rotate a password; leaving the field blank while editing keeps the current password. Authenticated users can retrieve the decrypted password only for enabled profiles through `/api/ssh-secret`.
 - Profile records contain non-secret server settings and the SSH username/port only.
