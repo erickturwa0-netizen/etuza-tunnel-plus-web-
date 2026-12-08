@@ -190,6 +190,14 @@ export default function App() {
     };
   }, [handleSession]);
 
+  useEffect(() => {
+    if (!user || !supabase) return;
+    const refreshTimer = window.setInterval(() => {
+      void loadData();
+    }, 15000);
+    return () => window.clearInterval(refreshTimer);
+  }, [user, loadData]);
+
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
