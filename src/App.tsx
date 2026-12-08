@@ -130,7 +130,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
     ]);
