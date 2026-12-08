@@ -114,7 +114,7 @@ export default function App() {
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [accessSettings, setAccessSettings] = useState<AccessSettings>({ id: 1, enabled: false, grace_seconds: 60, updated_at: "", updated_by: null });
   const [accessCodes, setAccessCodes] = useState<AccessCodeRow[]>([]);
-  const [codeDuration, setCodeDuration] = useState("86400");
+  const [codeDuration, setCodeDuration] = useState("3600");
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [accessBusy, setAccessBusy] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
@@ -578,7 +578,7 @@ export default function App() {
                   <div className="eyebrow">ISSUE AUTHORIZATION</div><h2>Generate one-time code</h2><p>Chagua muda ambao kifaa kitaruhusiwa kutumia VPN baada ya kuingiza code.</p>
                   <label className="access-field">Access duration
                     <select value={codeDuration} onChange={(e) => setCodeDuration(e.target.value)}>
-                      <option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
+                      <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
                     </select>
                   </label>
                   <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
@@ -588,8 +588,9 @@ export default function App() {
                   <div className="panel-head"><div><h2>Recent access codes</h2><p>Code hazionyeshi tena plaintext baada ya kutengenezwa.</p></div></div>
                   {accessCodes.length === 0 ? <div className="table-empty"><b>No access codes yet</b><span>Codes utakazotengeneza zitaonekana hapa.</span></div> : <div className="access-code-list">{accessCodes.map((code) => {
                     const state = code.revoked_at ? "Revoked" : code.used_at ? "Used" : new Date(code.redeem_by).getTime() <= Date.now() ? "Expired" : "Ready";
+                    const minutes = code.duration_seconds / 60;
                     const hours = code.duration_seconds / 3600;
-                    const durationLabel = hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
+                    const durationLabel = minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
                     return <div className="access-code-row" key={code.id}>
                       <div><b>{durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
                       <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke code</button>}{state === "Used" && <button className="danger-btn small" onClick={() => void revokeDeviceAccess(code.id)}>Revoke device</button>}</div>
