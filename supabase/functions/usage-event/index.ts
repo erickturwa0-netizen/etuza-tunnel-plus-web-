@@ -54,22 +54,47 @@ Deno.serve(async (req: Request) => {
       apikey: SECRET_KEY, "Content-Type": "application/json", Accept: "application/json",
     };
     if (USING_LEGACY_SECRET) rpcHeaders.Authorization = "Bearer " + SECRET_KEY;
-    const rpcResponse = await fetch(PROJECT_URL.replace(/\/$/, "") + "/rest/v1/rpc/record_vpn_device_usage", {
-      method: "POST",
-      headers: rpcHeaders,
-      body: JSON.stringify({
-        p_session_id: sessionId, p_device_id: deviceId, p_device_label: deviceLabel,
-        p_server_profile_id: serverProfileId, p_app_version: appVersion, p_event: event,
-        p_bytes_up: bytesUp, p_bytes_down: bytesDown,
-      }),
-    });
-    const result = await rpcResponse.json().catch(() => null);
-    if (!rpcResponse.ok) {
-      console.error("record_vpn_device_usage failed", rpcResponse.status, result);
-      return reply(503, { error: "Usage report could not be saved" });
-    }
-    if (!result || result.ok !== true) return reply(409, { error: result?.error ?? "Usage session was rejected" });
-    return reply(200, { ok: true, sessionId });
+
+    // Usage telemetry must not hold up the VPN client on slow mobile networks.
+    // The Edge Function acknowledges the validated event immediately while the
+    // database write continues in a managed background task.
+    const persistUsageEvent = async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const rpcResponse = await fetch(
+          PROJECT_URL.replace(/\\/$/, "") + "/rest/v1/rpc/record_vpn_device_usage",
+          {
+            method: "POST",
+            headers: rpcHeaders,
+            signal: controller.signal,
+            body: JSON.stringify({
+              p_session_id: sessionId, p_device_id: deviceId, p_device_label: deviceLabel,
+              p_server_profile_id: serverProfileId, p_app_version: appVersion, p_event: event,
+              p_bytes_up: bytesUp, p_bytes_down: bytesDown,
+            }),
+          },
+        );
+        const result = await rpcResponse.json().catch(() => null);
+        if (!rpcResponse.ok || !result || result.ok !== true) {
+          console.error("record_vpn_device_usage failed", {
+            status: rpcResponse.status,
+            result,
+            sessionId,
+            event,
+          });
+          return;
+        }
+        console.info("Usage event persisted", { sessionId, event });
+      } catch (error) {
+        console.error("Usage event background persistence failed", { sessionId, event, error });
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+
+    EdgeRuntime.waitUntil(persistUsageEvent());
+    return reply(202, { ok: true, accepted: true, sessionId });
   } catch (error) {
     console.error("Usage event handler failed", error);
     return reply(400, { error: "Invalid usage event request" });
