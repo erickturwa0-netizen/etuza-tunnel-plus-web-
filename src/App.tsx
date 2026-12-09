@@ -258,7 +258,7 @@ export default function App() {
       ssh_port: String(profile.ssh_port || 22),
       domain: profile.domain || "",
       public_key: profile.public_key || "",
-      dns_transport: profile.dns_transport || "udp",
+      dns_transport: "udp",
       dns_resolver: profile.dns_resolver || "8.8.8.8:53",
       ssh_username: profile.ssh_username || "",
       authoritative_mode: profile.authoritative_mode,
@@ -293,7 +293,7 @@ export default function App() {
       ssh_port: sshPort,
       domain: form.domain.trim() || null,
       public_key: form.public_key.trim() || null,
-      dns_transport: form.dns_transport,
+      dns_transport: "udp",
       dns_resolver: form.dns_resolver.trim(),
       ssh_username: form.ssh_username.trim() || null,
       authoritative_mode: form.authoritative_mode,
@@ -643,7 +643,7 @@ export default function App() {
                 <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>
                 <label className="wide">Domain<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" /></label>
                 <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" /></label>
-                <label>DNS transport<select value={form.dns_transport} onChange={(e) => setForm({ ...form, dns_transport: e.target.value })}><option value="udp">UDP</option><option value="tcp">TCP</option><option value="dot">DNS over TLS (DoT)</option><option value="doh">DNS over HTTPS (DoH)</option></select></label>
+                <label>DNS transport<select value="udp" disabled><option value="udp">UDP (supported)</option></select></label>
                 <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder="8.8.8.8:53" /></label>
                 <label>SSH username<input value={form.ssh_username} onChange={(e) => setForm({ ...form, ssh_username: e.target.value })} placeholder="username" /></label>
                 <label>SSH password<input type="password" autoComplete="new-password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={editing ? "Blank = keep saved password" : "Enter SSH password"} /></label>
