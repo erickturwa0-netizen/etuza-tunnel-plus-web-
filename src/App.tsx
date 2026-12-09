@@ -26,7 +26,6 @@ type Profile = {
 };
 type VpnSession = {
   id: string;
-  user_id: string;
   device_label: string | null;
   device_id: string | null;
   connected_at: string | null;
@@ -85,6 +84,12 @@ function dateLabel(value?: string | null): string {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
 }
+function isSessionOnline(session: VpnSession): boolean {
+  const lastSeen = session.last_seen_at || session.connected_at;
+  if ((session.status || "").toLowerCase() !== "connected" || session.disconnected_at || !lastSeen) return false;
+  const lastSeenMs = new Date(lastSeen).getTime();
+  return Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs <= 150_000;
+}
 function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
     grid: "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
@@ -131,7 +136,7 @@ export default function App() {
   const [sshPassword, setSshPassword] = useState("");
 
   const activeSessions = useMemo(
-    () => sessions.filter((s) => (s.status || "").toLowerCase() === "connected" && !s.disconnected_at),
+    () => sessions.filter(isSessionOnline),
     [sessions]
   );
   const totalUp = useMemo(() => usage.reduce((sum, row) => sum + Number(row.bytes_up || 0), 0), [usage]);
@@ -144,8 +149,8 @@ export default function App() {
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
       supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
-      supabase.from("usage_daily").select("bytes_up,bytes_down"),
-      supabase.from("vpn_sessions").select("id,user_id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
+      supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
+      supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
       supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
     ]);
@@ -667,5 +672,5 @@ export default function App() {
 function SessionTable({ sessions, profiles }: { sessions: VpnSession[]; profiles: Profile[] }) {
   const profileName = (id: string | null) => profiles.find((p) => p.id === id)?.name || "—";
   if (!sessions.length) return <div className="table-empty"><div className="empty-icon"><Icon name="device" /></div><b>No device sessions found</b><span>Connection data itaonekana baada ya VPN app kurekodi sessions.</span></div>;
-  return <div className="table-wrap"><table><thead><tr><th>Device</th><th>Server profile</th><th>Traffic</th><th>Last seen</th><th>Status</th></tr></thead><tbody>{sessions.map((session) => <tr key={session.id}><td><div className="device-cell"><div className="device-avatar"><Icon name="device" /></div><div><b>{session.device_label || "Unknown device"}</b><span>{session.device_id || session.user_id.slice(0, 8)}</span></div></div></td><td>{profileName(session.server_profile_id)}</td><td><div className="traffic-cell"><span>↑ {bytesLabel(Number(session.bytes_up || 0))}</span><span>↓ {bytesLabel(Number(session.bytes_down || 0))}</span></div></td><td>{dateLabel(session.last_seen_at || session.connected_at)}</td><td><span className={(session.status || "").toLowerCase() === "connected" && !session.disconnected_at ? "status-label on" : "status-label off"}><i />{(session.status || "").toLowerCase() === "connected" && !session.disconnected_at ? "Connected" : "Offline"}</span></td></tr>)}</tbody></table></div>;
+  return <div className="table-wrap"><table><thead><tr><th>Device</th><th>Server profile</th><th>Traffic</th><th>Last seen</th><th>Status</th></tr></thead><tbody>{sessions.map((session) => <tr key={session.id}><td><div className="device-cell"><div className="device-avatar"><Icon name="device" /></div><div><b>{session.device_label || "Unknown device"}</b><span>{session.device_id || "Unknown ID"}</span></div></div></td><td>{profileName(session.server_profile_id)}</td><td><div className="traffic-cell"><span>↑ {bytesLabel(Number(session.bytes_up || 0))}</span><span>↓ {bytesLabel(Number(session.bytes_down || 0))}</span></div></td><td>{dateLabel(session.last_seen_at || session.connected_at)}</td><td><span className={isSessionOnline(session) ? "status-label on" : "status-label off"}><i />{isSessionOnline(session) ? "Connected" : "Offline"}</span></td></tr>)}</tbody></table></div>;
 }
