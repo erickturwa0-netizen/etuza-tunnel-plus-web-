@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
       const timeout = setTimeout(() => controller.abort(), 30_000);
       try {
         const rpcResponse = await fetch(
-          PROJECT_URL.replace(/\\/$/, "") + "/rest/v1/rpc/record_vpn_device_usage",
+          (PROJECT_URL.endsWith("/") ? PROJECT_URL.slice(0, -1) : PROJECT_URL) + "/rest/v1/rpc/record_vpn_device_usage",
           {
             method: "POST",
             headers: rpcHeaders,
