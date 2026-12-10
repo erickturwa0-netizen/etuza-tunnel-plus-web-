@@ -70,6 +70,15 @@ export default async function handler(req, res) {
       enabled: profile.enabled,
       access_code_required: profile.access_code_required,
       access_grace_seconds: profile.access_grace_seconds,
+      // Infer Halotel branding from the profile metadata or its known resolver IPs.
+      logo_url: /halotel|169\.255\.187\.(57|58)/i.test([
+        profile.name,
+        profile.host,
+        profile.domain,
+        profile.dns_resolver,
+      ].filter(Boolean).join(" "))
+        ? "https://logos.hunter.io/halotel.co.tz"
+        : null,
     }));
     return reply(res, 200, { profiles });
   } catch {
