@@ -1,4 +1,4 @@
-import { createDecipheriv } from "node:crypto";
+import { createDecipheriv, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 function reply(res, status, body) {
@@ -80,7 +80,19 @@ export default async function handler(req, res) {
         ? "https://logos.hunter.io/halotel.co.tz"
         : null,
     }));
-    return reply(res, 200, { profiles });
+    // ETag lets the app skip downloading unchanged profiles and SSH secrets.
+    // Authorization is part of the cache key; responses are never shared publicly.
+    const responseBody = { profiles };
+    const etag = '"' + createHash("sha256")
+      .update(JSON.stringify(responseBody))
+      .digest("base64url") + '"';
+    res.setHeader("Cache-Control", "private, no-cache, must-revalidate");
+    res.setHeader("Vary", "Authorization");
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) {
+      return res.status(304).end();
+    }
+    return res.status(200).json(responseBody);
   } catch {
     return reply(res, 500, { error: "A saved SSH password could not be decrypted. Check the server encryption key." });
   }
