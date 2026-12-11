@@ -210,7 +210,6 @@ export default async function handler(req, res) {
       });
       if (!coverUploadError) {
         coverUrl = auth.client.storage.from("hub-covers").getPublicUrl(coverPath).data.publicUrl;
-        uploadedCoverPath = null;
       } else {
         uploadedCoverPath = null;
       }
