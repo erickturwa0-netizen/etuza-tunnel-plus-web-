@@ -23,6 +23,10 @@ async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
 }
+function newDeviceToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -47,52 +51,88 @@ Deno.serve(async (req: Request) => {
     let body: Record<string, unknown>;
     try { body = await req.json(); } catch { return reply(400, { valid: false, message: "Invalid request" }); }
     const code = String(body.code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const deviceToken = String(body.deviceToken || "").trim();
     const contentId = String(body.contentId || "").trim();
     const deviceId = String(body.deviceId || "").trim();
-    if (code.length < 8 || code.length > 80 || !/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128) {
-      return reply(400, { valid: false, message: "Code, content or device details are invalid" });
+    if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128) {
+      return reply(400, { valid: false, message: "Content or device details are invalid" });
     }
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-    const { count: attempts } = await admin.from("hub_access_attempts")
-      .select("id", { count: "exact", head: true }).eq("device_id", deviceId).gte("attempted_at", tenMinutesAgo);
-    if ((attempts || 0) >= 10) return reply(429, { valid: false, message: "Majaribio mengi. Subiri dakika chache." });
-    const codeHash = await sha256(code);
-    const { data: accessCode, error: codeError } = await admin.from("hub_access_codes")
-      .select("id,duration_seconds,device_limit,redeem_by,revoked_at")
-      .eq("code_hash", codeHash).maybeSingle();
-    if (codeError || !accessCode || accessCode.revoked_at || new Date(accessCode.redeem_by).getTime() <= Date.now()) {
-      await admin.from("hub_access_attempts").insert({ device_id: deviceId });
-      return reply(403, { valid: false, message: "Code si sahihi, imeisha muda au imefutwa." });
-    }
+
     const { data: content, error: contentError } = await admin.from("hub_content")
       .select("id,content_type,media_url,download_url,media_path,file_name")
       .eq("id", contentId).eq("is_published", true).maybeSingle();
     if (contentError || !content) return reply(404, { valid: false, message: "Maudhui haya hayapatikani." });
-    const { data: existing, error: existingError } = await admin.from("hub_device_access")
-      .select("id,expires_at,revoked_at").eq("access_code_id", accessCode.id).eq("device_id", deviceId).maybeSingle();
-    if (existingError) return reply(503, { valid: false, message: "Imeshindikana kuhakiki ruhusa." });
-    if (existing?.revoked_at) return reply(403, { valid: false, message: "Ruhusa ya kifaa hiki imefutwa." });
-    if (existing && new Date(existing.expires_at).getTime() <= Date.now()) {
-      return reply(403, { valid: false, message: "Muda wa access code kwenye kifaa hiki umeisha." });
-    }
-    const now = new Date();
-    let expiresAt: string;
-    if (existing) {
-      expiresAt = existing.expires_at;
-      const { error } = await admin.from("hub_device_access").update({ last_seen_at: now.toISOString() }).eq("id", existing.id);
-      if (error) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
+
+    let expiresAt = "";
+    let returnedToken = deviceToken;
+    if (deviceToken.length >= 32 && deviceToken.length <= 128) {
+      const tokenHash = await sha256(deviceToken);
+      const { data: access, error } = await admin.from("hub_device_access")
+        .select("id,access_code_id,expires_at,revoked_at")
+        .eq("access_token_hash", tokenHash).eq("device_id", deviceId).maybeSingle();
+      if (error || !access || access.revoked_at || new Date(access.expires_at).getTime() <= Date.now()) {
+        return reply(403, { valid: false, needsCode: true, message: "Muda wa access umeisha. Weka code mpya." });
+      }
+      const { data: codeRow, error: codeError } = await admin.from("hub_access_codes")
+        .select("id,revoked_at").eq("id", access.access_code_id).maybeSingle();
+      if (codeError || !codeRow || codeRow.revoked_at) {
+        return reply(403, { valid: false, needsCode: true, message: "Access code imefutwa. Weka code mpya." });
+      }
+      expiresAt = access.expires_at;
+      const { error: touchError } = await admin.from("hub_device_access")
+        .update({ last_seen_at: new Date().toISOString() }).eq("id", access.id);
+      if (touchError) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
     } else {
-      const { count, error: countError } = await admin.from("hub_device_access")
-        .select("id", { count: "exact", head: true }).eq("access_code_id", accessCode.id);
-      if (countError) return reply(503, { valid: false, message: "Imeshindikana kuangalia idadi ya vifaa." });
-      if ((count || 0) >= accessCode.device_limit) return reply(403, { valid: false, message: "Code hii imetumika kwenye idadi ya juu ya vifaa." });
-      expiresAt = new Date(now.getTime() + accessCode.duration_seconds * 1000).toISOString();
-      const { error } = await admin.from("hub_device_access").insert({
-        access_code_id: accessCode.id, device_id: deviceId, device_label: "Android device",
-        activated_at: now.toISOString(), last_seen_at: now.toISOString(), expires_at: expiresAt,
-      });
-      if (error) return reply(503, { valid: false, message: "Imeshindikana kuanzisha ruhusa ya kifaa." });
+      if (code.length < 8 || code.length > 80) {
+        return reply(400, { valid: false, message: "Weka access code." });
+      }
+      const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const { count: attempts } = await admin.from("hub_access_attempts")
+        .select("id", { count: "exact", head: true }).eq("device_id", deviceId).gte("attempted_at", tenMinutesAgo);
+      if ((attempts || 0) >= 10) return reply(429, { valid: false, message: "Majaribio mengi. Subiri dakika chache." });
+
+      const codeHash = await sha256(code);
+      const { data: accessCode, error: codeError } = await admin.from("hub_access_codes")
+        .select("id,duration_seconds,device_limit,redeem_by,revoked_at")
+        .eq("code_hash", codeHash).maybeSingle();
+      if (codeError || !accessCode || accessCode.revoked_at || new Date(accessCode.redeem_by).getTime() <= Date.now()) {
+        await admin.from("hub_access_attempts").insert({ device_id: deviceId });
+        return reply(403, { valid: false, needsCode: true, message: "Code si sahihi, imeisha muda au imefutwa." });
+      }
+
+      const { data: existing, error: existingError } = await admin.from("hub_device_access")
+        .select("id,expires_at,revoked_at")
+        .eq("access_code_id", accessCode.id).eq("device_id", deviceId).maybeSingle();
+      if (existingError) return reply(503, { valid: false, message: "Imeshindikana kuhakiki ruhusa." });
+      if (existing?.revoked_at) return reply(403, { valid: false, needsCode: true, message: "Ruhusa ya kifaa hiki imefutwa." });
+      if (existing && new Date(existing.expires_at).getTime() <= Date.now()) {
+        return reply(403, { valid: false, needsCode: true, message: "Muda wa access code kwenye kifaa hiki umeisha." });
+      }
+
+      const now = new Date();
+      expiresAt = existing ? existing.expires_at : new Date(now.getTime() + accessCode.duration_seconds * 1000).toISOString();
+      returnedToken = newDeviceToken();
+      const tokenHash = await sha256(returnedToken);
+      if (existing) {
+        const { error } = await admin.from("hub_device_access").update({
+          access_token_hash: tokenHash, last_seen_at: now.toISOString(),
+        }).eq("id", existing.id);
+        if (error) return reply(503, { valid: false, message: "Imeshindikana kusasisha ruhusa." });
+      } else {
+        const { count, error: countError } = await admin.from("hub_device_access")
+          .select("id", { count: "exact", head: true }).eq("access_code_id", accessCode.id);
+        if (countError) return reply(503, { valid: false, message: "Imeshindikana kuangalia idadi ya vifaa." });
+        if ((count || 0) >= accessCode.device_limit) {
+          return reply(403, { valid: false, needsCode: true, message: "Code hii imetumika kwenye idadi ya juu ya vifaa." });
+        }
+        const { error } = await admin.from("hub_device_access").insert({
+          access_code_id: accessCode.id, device_id: deviceId, device_label: "Android device",
+          access_token_hash: tokenHash, activated_at: now.toISOString(), last_seen_at: now.toISOString(), expires_at: expiresAt,
+        });
+        if (error) return reply(503, { valid: false, message: "Imeshindikana kuanzisha ruhusa ya kifaa." });
+      }
     }
+
     let signedUrl: string | null = null;
     if (content.media_path) {
       const { data: signed, error } = await admin.storage.from("hub-media").createSignedUrl(
@@ -102,7 +142,7 @@ Deno.serve(async (req: Request) => {
       signedUrl = signed.signedUrl;
     }
     return reply(200, {
-      valid: true, remainingText: remainingText(expiresAt), expiresAt,
+      valid: true, deviceToken: returnedToken, remainingText: remainingText(expiresAt), expiresAt,
       streamUrl: content.content_type === "movie" ? (content.media_url || signedUrl) : null,
       downloadUrl: content.download_url || (content.content_type === "file" ? (content.media_url || signedUrl) : signedUrl),
     });
