@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createDecipheriv } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
+import { telegramProxyTransport } from "../lib/telegram-proxy.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -113,7 +114,7 @@ export default async function handler(req, res) {
     if (existing) return reply(res, 409, { error: "Post hii tayari ipo kwenye ETUZA HUB: " + existing.title, contentId: existing.id });
 
     const { data: settings, error: settingsError } = await auth.client.from("hub_telegram_settings")
-      .select("api_id_enc,api_hash_enc,session_enc,status").eq("id", 1).maybeSingle();
+      .select("api_id_enc,api_hash_enc,session_enc,status,proxy_enabled,proxy_host,proxy_port,proxy_secret_enc").eq("id", 1).maybeSingle();
     if (settingsError || !settings || settings.status !== "connected" || !settings.session_enc) {
       return reply(res, 409, { error: "Unganisha akaunti ya Telegram kwenye Admin Panel kwanza." });
     }
@@ -125,7 +126,11 @@ export default async function handler(req, res) {
       return reply(res, 503, { error: "Telegram API credentials si sahihi. Hifadhi tena API ID/HASH." });
     }
 
-    client = new TelegramClient(new StringSession(session), apiId, apiHash, { connectionRetries: 2 });
+    const transport = telegramProxyTransport(settings);
+    client = new TelegramClient(new StringSession(session), apiId, apiHash, {
+      connectionRetries: 2,
+      ...(transport ? { transport } : {}),
+    });
     await client.connect();
     if (!await client.checkAuthorization()) {
       return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena akaunti." });

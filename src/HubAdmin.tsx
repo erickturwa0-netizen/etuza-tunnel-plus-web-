@@ -34,6 +34,10 @@ type TelegramPanelState = {
   telegramUsername: string | null;
   displayName: string | null;
   codeDelivery: string | null;
+  proxyEnabled: boolean;
+  proxyConfigured: boolean;
+  proxyHost: string | null;
+  proxyPort: number | null;
 };
 
 type HubDevice = {
@@ -85,6 +89,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramState, setTelegramState] = useState<TelegramPanelState>({
     configured: false, status: "not_configured", phoneMask: null,
     telegramUsername: null, displayName: null, codeDelivery: null,
+    proxyEnabled: false, proxyConfigured: false, proxyHost: null, proxyPort: null,
   });
   const [telegramApiId, setTelegramApiId] = useState("");
   const [telegramApiHash, setTelegramApiHash] = useState("");
@@ -98,6 +103,11 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState("");
   const [telegramNotice, setTelegramNotice] = useState("");
+  const [telegramProxyEnabled, setTelegramProxyEnabled] = useState(false);
+  const [telegramProxyHost, setTelegramProxyHost] = useState("194.120.230.120");
+  const [telegramProxyPort, setTelegramProxyPort] = useState("443");
+  const [telegramProxySecret, setTelegramProxySecret] = useState("");
+  const [telegramProxyBusy, setTelegramProxyBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!supabase) return;
@@ -144,11 +154,54 @@ export default function HubAdmin({ userId }: { userId: string }) {
         telegramUsername: status.telegramUsername || null,
         displayName: status.displayName || null,
         codeDelivery: status.codeDelivery || null,
+        proxyEnabled: Boolean(status.proxyEnabled),
+        proxyConfigured: Boolean(status.proxyConfigured),
+        proxyHost: status.proxyHost || null,
+        proxyPort: status.proxyPort ? Number(status.proxyPort) : null,
       });
+      setTelegramProxyEnabled(Boolean(status.proxyEnabled));
+      if (status.proxyHost) setTelegramProxyHost(status.proxyHost);
+      if (status.proxyPort) setTelegramProxyPort(String(status.proxyPort));
       setTelegramError("");
     } catch (e) {
       setTelegramError(e instanceof Error ? e.message : "Imeshindikana kusoma Telegram status.");
     }
+  }
+
+  async function saveTelegramProxy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const port = Number(telegramProxyPort);
+    if (telegramProxyEnabled && (!telegramProxyHost.trim() || !Number.isInteger(port) || port < 1 || port > 65535)) {
+      setTelegramError("Weka MTProxy host na port sahihi.");
+      return;
+    }
+    setTelegramProxyBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      await telegramRequest({
+        action: "saveProxy",
+        enabled: telegramProxyEnabled,
+        host: telegramProxyHost.trim(),
+        port: telegramProxyPort.trim(),
+        secret: telegramProxySecret,
+      });
+      setTelegramProxySecret("");
+      setTelegramNotice(telegramProxyEnabled
+        ? "Mipangilio ya MTProxy imehifadhiwa na kuwashwa kwenye server."
+        : "MTProxy imezimwa. Telegram sasa itatumia muunganisho wa moja kwa moja wa server.");
+      await loadTelegramStatus();
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Imeshindikana kuhifadhi MTProxy.");
+    } finally { setTelegramProxyBusy(false); }
+  }
+
+  async function testTelegramProxy() {
+    setTelegramProxyBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      const result = await telegramRequest({ action: "testProxy" });
+      setTelegramNotice(result.message || "MTProxy imepimwa.");
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "MTProxy haijaunganishwa.");
+    } finally { setTelegramProxyBusy(false); }
   }
 
   async function saveTelegramCredentials(event: FormEvent<HTMLFormElement>) {
@@ -454,6 +507,40 @@ export default function HubAdmin({ userId }: { userId: string }) {
         ) : (
           <div className="hub-telegram-step"><p>Weka API ID na API HASH uliopata kupitia my.telegram.org, kisha hifadhi ili kuanza kuunganisha akaunti.</p></div>
         )}
+        <div className="hub-telegram-step">
+          <h3>Telegram MTProxy (server-side)</h3>
+          <p>Proxy hii itatumika na Vercel kwa ku-login, ku-import na ku-stream media kutoka Telegram. Haitatumwa kwenye APK za watumiaji.</p>
+          <form className="hub-form" onSubmit={saveTelegramProxy}>
+            <label className="wide">
+              <span className="hub-telegram-hint">Hali ya proxy</span>
+              <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <input type="checkbox" checked={telegramProxyEnabled} onChange={e => setTelegramProxyEnabled(e.target.checked)} />
+                <strong>{telegramProxyEnabled ? "ON — tumia MTProxy" : "OFF — tumia direct connection"}</strong>
+              </span>
+            </label>
+            <label>MTProxy host / server
+              <input value={telegramProxyHost} onChange={e => setTelegramProxyHost(e.target.value)} placeholder="proxy host au IP" />
+            </label>
+            <label>Port
+              <input inputMode="numeric" type="number" min="1" max="65535" value={telegramProxyPort} onChange={e => setTelegramProxyPort(e.target.value)} placeholder="443" />
+            </label>
+            <label className="wide">MTProxy secret
+              <input type="password" autoComplete="new-password" value={telegramProxySecret} onChange={e => setTelegramProxySecret(e.target.value)} placeholder={telegramState.proxyConfigured ? "Secret imehifadhiwa kwa usalama — acha tupu kuitunza" : "Bandika secret ya MTProxy hapa"} />
+              <small>Secret haisomwi tena kutoka server; ikiwekwa mpya husimbwa kabla ya kuhifadhiwa.</small>
+            </label>
+            <div className="hub-form-actions">
+              <button className="hub-button primary" type="submit" disabled={telegramProxyBusy}>
+                {telegramProxyBusy ? "Inahifadhi..." : "Hifadhi mipangilio ya proxy"}
+              </button>
+              <button className="hub-button secondary" type="button" onClick={() => void testTelegramProxy()} disabled={telegramProxyBusy || !telegramState.proxyConfigured || !telegramProxyEnabled || telegramState.status !== "connected"}>
+                {telegramProxyBusy ? "Inajaribu..." : "Jaribu muunganisho"}
+              </button>
+              <small className="hub-telegram-hint">
+                Hali: {telegramProxyEnabled ? "ON" : "OFF"} · {telegramState.proxyConfigured ? "Proxy imehifadhiwa" : "Proxy bado haijasanidiwa"}.
+              </small>
+            </div>
+          </form>
+        </div>
       </section>
 
       <section className="hub-panel hub-telegram-import-panel">
