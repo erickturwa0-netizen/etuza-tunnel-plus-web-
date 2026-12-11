@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { createDecipheriv, createHmac, timingSafeEqual } from "node:crypto";
+import { createDecipheriv, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 
@@ -79,9 +79,22 @@ function fail(res, status, message) {
 }
 
 export default async function handler(req, res) {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  let stage = "request_validation";
+  const log = (event, details = {}) => console.info("[hub-stream-diagnostic]", {
+    event, requestId, stage, elapsedMs: Date.now() - startedAt, ...details,
+  });
+  const respondFail = (status, message) => {
+    log("response_error", { status });
+    return fail(res, status, message);
+  };
+  res.setHeader("X-Request-Id", requestId);
+  log("request_start", { method: req.method, hasRange: Boolean(req.headers.range) });
+
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.setHeader("Allow", "GET, HEAD");
-    return fail(res, 405, "Method not allowed");
+    return respondFail(405, "Method not allowed");
   }
 
   const { id, device, exp, sig } = req.query || {};
@@ -91,20 +104,20 @@ export default async function handler(req, res) {
   if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128 ||
       !Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) ||
       expires > Math.floor(Date.now() / 1000) + 25 * 60) {
-    return fail(res, 403, "Media link imeisha au si sahihi.");
+    return respondFail(403, "Media link imeisha au si sahihi.");
   }
 
   try {
     if (!safeEqual(signatureFor(contentId, deviceId, String(expires)), sig)) {
-      return fail(res, 403, "Media link haijathibitishwa.");
+      return respondFail(403, "Media link haijathibitishwa.");
     }
   } catch {
-    return fail(res, 503, "Hub service haijasanidiwa.");
+    return respondFail(503, "Hub service haijasanidiwa.");
   }
 
   const supabaseUrl = process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) return fail(res, 503, "Hub service haijasanidiwa.");
+  if (!supabaseUrl || !serviceKey) return respondFail(503, "Hub service haijasanidiwa.");
 
   const admin = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -112,37 +125,46 @@ export default async function handler(req, res) {
 
   let client;
   try {
+    stage = "content_lookup";
     const { data: content, error: contentError } = await admin.from("hub_content")
       .select("content_type,mime_type,file_name,telegram_source_url,is_published")
       .eq("id", contentId).maybeSingle();
     if (contentError || !content || !content.is_published || !content.telegram_source_url) {
-      return fail(res, 404, "Media haipatikani.");
+      return respondFail(404, "Media haipatikani.");
     }
 
+    stage = "telegram_settings_lookup";
     const { data: settings, error: settingsError } = await admin.from("hub_telegram_settings")
       .select("api_id_enc,api_hash_enc,session_enc,status").eq("id", 1).maybeSingle();
     if (settingsError || !settings || settings.status !== "connected" || !settings.session_enc) {
-      return fail(res, 503, "Akaunti ya Telegram haijaunganishwa.");
+      return respondFail(503, "Akaunti ya Telegram haijaunganishwa.");
     }
 
+    stage = "telegram_credentials_decrypt";
     const apiId = Number(decrypt(settings.api_id_enc));
     const apiHash = decrypt(settings.api_hash_enc);
     const session = decrypt(settings.session_enc);
     if (!Number.isSafeInteger(apiId) || apiId <= 0 || !/^[a-f0-9]{32}$/i.test(apiHash)) {
-      return fail(res, 503, "Telegram credentials si sahihi.");
+      return respondFail(503, "Telegram credentials si sahihi.");
     }
 
+    stage = "telegram_connect";
     client = await getSharedTelegramClient(session, apiId, apiHash);
-    if (!await client.checkAuthorization()) return fail(res, 503, "Telegram session imeisha. Unganisha tena.");
+    log("telegram_connected");
+    stage = "telegram_authorization";
+    if (!await client.checkAuthorization()) return respondFail(503, "Telegram session imeisha. Unganisha tena.");
+    log("telegram_authorized");
+    stage = "telegram_message_lookup";
 
     const message = await client.getMessageByLink(content.telegram_source_url);
-    if (!message || !message.media) return fail(res, 404, "Telegram media haipatikani.");
+    if (!message || !message.media) return respondFail(404, "Telegram media haipatikani.");
+    log("telegram_message_found");
 
     const mime = String(content.mime_type || "application/octet-stream").toLowerCase();
     const isFile = content.content_type === "file";
     const isMovie = content.content_type === "movie";
     const isImage = content.content_type === "image";
-    if (!isFile && !isMovie && !isImage) return fail(res, 415, "Aina hii ya media haitumiki.");
+    if (!isFile && !isMovie && !isImage) return respondFail(415, "Aina hii ya media haitumiki.");
 
     // teleproto iterDownload accepts MessageMediaDocument / MessageMediaPhoto
     // (message.media) or the whole Message. The nested .document/.photo values
@@ -150,11 +172,12 @@ export default async function handler(req, res) {
     const telegramMedia = message.media;
     const document = telegramMedia.document;
     if (!document && !telegramMedia.photo) {
-      return fail(res, 415, "Telegram post haina video, picha au faili linaloweza kutiririshwa.");
+      return respondFail(415, "Telegram post haina video, picha au faili linaloweza kutiririshwa.");
     }
     const size = Number(document?.size || 0);
     const rawMime = String(document?.mimeType || mime || "application/octet-stream").toLowerCase();
     const detectedMime = isMovie && !rawMime.startsWith("video/") ? "video/mp4" : rawMime;
+    stage = "http_range_validation";
     const rangeHeader = String(req.headers.range || "");
     let rangeStart = 0;
     let rangeEnd = size > 0 ? size - 1 : -1;
@@ -163,13 +186,13 @@ export default async function handler(req, res) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
       if (!match || size <= 0 || (!match[1] && !match[2])) {
         res.setHeader("Content-Range", size > 0 ? "bytes */" + size : "bytes */*");
-        return fail(res, 416, "Video range haikubaliki.");
+        return respondFail(416, "Video range haikubaliki.");
       }
       if (!match[1]) {
         const suffix = Number(match[2]);
         if (!Number.isSafeInteger(suffix) || suffix <= 0) {
           res.setHeader("Content-Range", "bytes */" + size);
-          return fail(res, 416, "Video range si sahihi.");
+          return respondFail(416, "Video range si sahihi.");
         }
         rangeStart = Math.max(0, size - suffix);
       } else {
@@ -179,7 +202,7 @@ export default async function handler(req, res) {
       if (!Number.isSafeInteger(rangeStart) || !Number.isSafeInteger(rangeEnd) ||
           rangeStart < 0 || rangeStart >= size || rangeEnd < rangeStart) {
         res.setHeader("Content-Range", "bytes */" + size);
-        return fail(res, 416, "Video range haipo.");
+        return respondFail(416, "Video range haipo.");
       }
       partial = true;
     }
@@ -201,6 +224,7 @@ export default async function handler(req, res) {
     // previous full-download-from-zero behavior when Android seeks or retries
     // a Range request. teleproto's limit is measured in bytes (rounded to
     // Telegram's chunk boundary), so trim the final chunk to the HTTP range.
+    stage = "telegram_download";
     const requestSize = 512 * 1024;
     const downloadParams = {
       offset: rangeStart,
@@ -209,9 +233,11 @@ export default async function handler(req, res) {
     };
     let position = rangeStart;
     let remaining = size > 0 ? responseLength : Infinity;
+    let loggedFirstChunk = false;
     for await (const chunk of client.iterDownload(telegramMedia, downloadParams)) {
       if (res.destroyed || remaining <= 0) break;
       const buffer = Buffer.from(chunk);
+      if (!loggedFirstChunk) { loggedFirstChunk = true; log("telegram_first_chunk", { firstChunkBytes: buffer.length }); }
       if (!buffer.length) continue;
       const allowed = size > 0 ? Math.min(buffer.length, remaining) : buffer.length;
       const output = buffer.subarray(0, allowed);
@@ -222,7 +248,7 @@ export default async function handler(req, res) {
       }
     }
     if (size > 0 && remaining > 0 && !res.destroyed) {
-      console.error("[hub-stream] Telegram range incomplete", {
+      log("telegram_range_incomplete", {
         expectedBytes: responseLength,
         sentBytes: responseLength - remaining,
         remaining,
@@ -235,10 +261,13 @@ export default async function handler(req, res) {
       res.destroy(new Error("Telegram stream ended before the requested range was complete"));
       return;
     }
-    if (!res.destroyed) res.end();
+    if (!res.destroyed) {
+      log("stream_complete", { sentBytes: size > 0 ? responseLength - remaining : position - rangeStart, expectedBytes: size > 0 ? responseLength : null });
+      res.end();
+    }
   } catch (error) {
-    console.error("[hub-stream] Telegram media stream failed:", error?.stack || error);
-    if (!res.headersSent) return fail(res, 502, "Imeshindikana kupokea media kutoka Telegram. Jaribu tena.");
+    console.error("[hub-stream-diagnostic]", { event: "request_exception", requestId, stage, elapsedMs: Date.now() - startedAt, errorName: String(error?.name || "Error"), errorMessage: String(error?.message || "Unknown error").slice(0, 240) });
+    if (!res.headersSent) return respondFail(502, "Imeshindikana kupokea media kutoka Telegram. Jaribu tena.");
     if (!res.destroyed) res.destroy(error);
   } finally {
     // Keep the shared Telegram connection alive for subsequent Range requests
