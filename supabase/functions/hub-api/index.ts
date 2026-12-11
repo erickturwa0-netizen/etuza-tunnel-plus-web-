@@ -38,12 +38,12 @@ Deno.serve(async (req: Request) => {
 
   if (req.method === "GET" && path.endsWith("/catalog")) {
     const { data, error } = await admin.from("hub_content")
-      .select("id,title,description,content_type,cover_url,created_at")
+      .select("id,title,description,content_type,cover_url,mime_type,file_name,created_at")
       .eq("is_published", true).order("created_at", { ascending: false });
     if (error) return reply(503, { error: "Catalog is temporarily unavailable" });
     return reply(200, { items: (data || []).map(item => ({
       id: item.id, title: item.title, description: item.description,
-      type: item.content_type, coverUrl: item.cover_url,
+      type: item.content_type, coverUrl: item.cover_url, mimeType: item.mime_type, fileName: item.file_name,
     })) });
   }
 
@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: content, error: contentError } = await admin.from("hub_content")
-      .select("id,content_type,media_url,download_url,media_path,file_name")
+      .select("id,content_type,media_url,download_url,media_path,file_name,mime_type")
       .eq("id", contentId).eq("is_published", true).maybeSingle();
     if (contentError || !content) return reply(404, { valid: false, message: "Maudhui haya hayapatikani." });
 
@@ -144,6 +144,9 @@ Deno.serve(async (req: Request) => {
     return reply(200, {
       valid: true, deviceToken: returnedToken, remainingText: remainingText(expiresAt), expiresAt,
       streamUrl: content.content_type === "movie" ? (content.media_url || signedUrl) : null,
+      imageUrl: content.content_type === "image" ? signedUrl : null,
+      mimeType: content.mime_type || null,
+      fileName: content.file_name || null,
       downloadUrl: content.download_url || (content.content_type === "file" ? (content.media_url || signedUrl) : signedUrl),
     });
   }
