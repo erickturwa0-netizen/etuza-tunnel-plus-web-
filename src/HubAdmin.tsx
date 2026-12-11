@@ -26,6 +26,15 @@ type HubCode = {
   created_at: string;
 };
 
+type TelegramPanelState = {
+  configured: boolean;
+  status: "not_configured" | "credentials_saved" | "code_sent" | "password_required" | "connected";
+  phoneMask: string | null;
+  telegramUsername: string | null;
+  displayName: string | null;
+  codeDelivery: string | null;
+};
+
 type HubDevice = {
   id: string;
   access_code_id: string;
@@ -72,6 +81,18 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [customDays, setCustomDays] = useState("7");
   const [deviceLimit, setDeviceLimit] = useState("1");
   const [newCode, setNewCode] = useState("");
+  const [telegramState, setTelegramState] = useState<TelegramPanelState>({
+    configured: false, status: "not_configured", phoneMask: null,
+    telegramUsername: null, displayName: null, codeDelivery: null,
+  });
+  const [telegramApiId, setTelegramApiId] = useState("");
+  const [telegramApiHash, setTelegramApiHash] = useState("");
+  const [telegramPhone, setTelegramPhone] = useState("");
+  const [telegramCode, setTelegramCode] = useState("");
+  const [telegramPassword, setTelegramPassword] = useState("");
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [telegramError, setTelegramError] = useState("");
+  const [telegramNotice, setTelegramNotice] = useState("");
 
   const refresh = useCallback(async () => {
     if (!supabase) return;
@@ -90,7 +111,121 @@ export default function HubAdmin({ userId }: { userId: string }) {
     setLoading(false);
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function telegramRequest(payload?: Record<string, unknown>) {
+    if (!supabase) throw new Error("Supabase haijasanidiwa.");
+    const { data, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
+    const response = await fetch("/api/telegram-auth", {
+      method: payload ? "POST" : "GET",
+      headers: {
+        Authorization: "Bearer " + data.session.access_token,
+        ...(payload ? { "Content-Type": "application/json" } : {}),
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Telegram service haipatikani.");
+    return result;
+  }
+
+  async function loadTelegramStatus() {
+    try {
+      const status = await telegramRequest();
+      setTelegramState({
+        configured: Boolean(status.configured),
+        status: status.status || "not_configured",
+        phoneMask: status.phoneMask || null,
+        telegramUsername: status.telegramUsername || null,
+        displayName: status.displayName || null,
+        codeDelivery: status.codeDelivery || null,
+      });
+      setTelegramError("");
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Imeshindikana kusoma Telegram status.");
+    }
+  }
+
+  async function saveTelegramCredentials(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTelegramBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      await telegramRequest({ action: "saveCredentials", apiId: telegramApiId.trim(), apiHash: telegramApiHash.trim() });
+      setTelegramApiHash("");
+      setTelegramState(current => ({ ...current, configured: true, status: "credentials_saved", phoneMask: null, telegramUsername: null, displayName: null }));
+      setTelegramNotice("API ID na API HASH zimehifadhiwa kwa usalama. Sasa weka namba ya simu uunganishe Telegram.");
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Imeshindikana kuhifadhi Telegram API.");
+    } finally { setTelegramBusy(false); }
+  }
+
+  async function sendTelegramCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTelegramBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      const result = await telegramRequest({ action: "sendCode", phone: telegramPhone.trim() });
+      setTelegramState(current => ({ ...current, configured: true, status: "code_sent", phoneMask: result.phoneMask || null, codeDelivery: result.codeDelivery || null }));
+      setTelegramCode("");
+      setTelegramNotice(result.codeDelivery === "telegram_app"
+        ? "Telegram imetuma code ndani ya app yako ya Telegram. Fungua Telegram uichukue."
+        : "Ombi la code limetumwa na Telegram. Angalia Telegram/SMS kulingana na njia ya akaunti yako.");
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Imeshindikana kutuma code ya Telegram.");
+    } finally { setTelegramBusy(false); }
+  }
+
+  async function verifyTelegramCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTelegramBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      const result = await telegramRequest({ action: "verifyCode", code: telegramCode.trim() });
+      setTelegramCode("");
+      if (result.status === "password_required" || result.needsPassword) {
+        setTelegramState(current => ({ ...current, status: "password_required" }));
+        setTelegramNotice("Code imekubaliwa. Akaunti yako ina Two-Step Verification; weka password yake hapa.");
+      } else {
+        setTelegramState(current => ({ ...current, status: "connected", telegramUsername: result.telegramUsername || null, displayName: result.displayName || null }));
+        setTelegramNotice("Telegram imeunganishwa. Session imehifadhiwa kwa usalama upande wa server.");
+      }
+      await loadTelegramStatus();
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Code haijathibitishwa.");
+    } finally { setTelegramBusy(false); }
+  }
+
+  async function verifyTelegramPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTelegramBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      const result = await telegramRequest({ action: "verifyPassword", password: telegramPassword });
+      setTelegramPassword("");
+      setTelegramState(current => ({ ...current, status: "connected", telegramUsername: result.telegramUsername || null, displayName: result.displayName || null }));
+      setTelegramNotice("Telegram imeunganishwa. Session imehifadhiwa kwa usalama upande wa server.");
+      await loadTelegramStatus();
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Two-Step Verification password haijakubaliwa.");
+    } finally { setTelegramBusy(false); }
+  }
+
+  async function disconnectTelegram() {
+    if (!window.confirm("Ondoa Telegram session ya ETUZA HUB? Akaunti itahitaji kuunganishwa tena.")) return;
+    setTelegramBusy(true); setTelegramError(""); setTelegramNotice("");
+    try {
+      await telegramRequest({ action: "disconnect" });
+      setTelegramState(current => ({ ...current, status: "credentials_saved", phoneMask: null, telegramUsername: null, displayName: null, codeDelivery: null }));
+      setTelegramPassword(""); setTelegramCode("");
+      setTelegramNotice("Telegram session imeondolewa. API ID na API HASH bado zimehifadhiwa.");
+      await loadTelegramStatus();
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Imeshindikana kutoa Telegram session.");
+    } finally { setTelegramBusy(false); }
+  }
+
+  useEffect(() => {
+    void refresh();
+    void loadTelegramStatus();
+  }, [refresh]);
+
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
 
@@ -229,6 +364,59 @@ export default function HubAdmin({ userId }: { userId: string }) {
         <div><span>Access codes</span><b>{codes.length}</b></div>
         <div><span>Vifaa vyenye access hai</span><b>{activeDevices.length}</b></div>
       </div>
+
+      <section className="hub-panel hub-telegram-panel">
+        <div className="hub-section-title">
+          <div><h2>Telegram MTProto Connection</h2><p>Unganisha akaunti ya Telegram ya ETUZA HUB. Credentials na SESSION hubaki server-side na husimbwa kabla ya kuhifadhiwa.</p></div>
+          <span className={telegramState.status === "connected" ? "hub-status active" : "hub-status"}>
+            {telegramState.status === "connected" ? "Connected" : telegramState.status === "password_required" ? "2FA required" : telegramState.status === "code_sent" ? "Code sent" : telegramState.status === "credentials_saved" ? "Ready to connect" : "Not configured"}
+          </span>
+        </div>
+        {telegramNotice && <div className="hub-alert success">{telegramNotice}<button onClick={() => setTelegramNotice("")}>×</button></div>}
+        {telegramError && <div className="hub-alert error">{telegramError}<button onClick={() => setTelegramError("")}>×</button></div>}
+
+        <form className="hub-form hub-telegram-form" onSubmit={saveTelegramCredentials}>
+          <label>Telegram API ID
+            <input inputMode="numeric" value={telegramApiId} onChange={e => setTelegramApiId(e.target.value)} placeholder="Weka API ID yako" required />
+          </label>
+          <label>Telegram API HASH
+            <input type="password" autoComplete="new-password" value={telegramApiHash} onChange={e => setTelegramApiHash(e.target.value)} placeholder="Weka API HASH yako" required />
+          </label>
+          <div className="hub-form-actions">
+            <button className="hub-button primary" type="submit" disabled={telegramBusy}>
+              {telegramBusy ? "Inahifadhi..." : "Hifadhi API ID / HASH"}
+            </button>
+            <small className="hub-telegram-hint">API HASH haionyeshwi tena baada ya kuhifadhi. Usiweke API HASH au SESSION kwenye APK.</small>
+          </div>
+        </form>
+
+        {telegramState.status === "connected" ? (
+          <div className="hub-telegram-connected">
+            <div><strong>{telegramState.displayName || "Telegram account"}</strong><span>{telegramState.telegramUsername ? "@" + telegramState.telegramUsername : telegramState.phoneMask || "Akaunti imeunganishwa"}</span><small>SESSION imehifadhiwa kwa encryption kwenye backend.</small></div>
+            <button className="hub-button danger" type="button" onClick={() => void disconnectTelegram()} disabled={telegramBusy}>Disconnect Telegram</button>
+          </div>
+        ) : telegramState.status === "code_sent" ? (
+          <form className="hub-telegram-step" onSubmit={verifyTelegramCode}>
+            <p>Code imetumwa kwa {telegramState.phoneMask || "namba uliyoingiza"}. {telegramState.codeDelivery === "telegram_app" ? "Angalia ujumbe wa Telegram." : "Angalia Telegram au SMS."}</p>
+            <label>Telegram verification code<input inputMode="numeric" autoComplete="one-time-code" value={telegramCode} onChange={e => setTelegramCode(e.target.value)} placeholder="Ingiza code" required /></label>
+            <button className="hub-button primary" type="submit" disabled={telegramBusy || !telegramCode.trim()}>{telegramBusy ? "Inathibitisha..." : "Thibitisha code"}</button>
+          </form>
+        ) : telegramState.status === "password_required" ? (
+          <form className="hub-telegram-step" onSubmit={verifyTelegramPassword}>
+            <p>Code imekubaliwa. Akaunti ina Two-Step Verification.</p>
+            <label>Two-Step Verification password<input type="password" autoComplete="current-password" value={telegramPassword} onChange={e => setTelegramPassword(e.target.value)} placeholder="Telegram 2FA password" required /></label>
+            <button className="hub-button primary" type="submit" disabled={telegramBusy || !telegramPassword}>{telegramBusy ? "Inathibitisha..." : "Thibitisha password"}</button>
+          </form>
+        ) : telegramState.configured ? (
+          <form className="hub-telegram-step" onSubmit={sendTelegramCode}>
+            <p>API credentials zipo tayari. Weka namba ya simu ya akaunti ya Telegram unayotaka kuunganisha.</p>
+            <label>Phone number (international format)<input type="tel" autoComplete="tel" value={telegramPhone} onChange={e => setTelegramPhone(e.target.value)} placeholder="+2557XXXXXXXX" required /></label>
+            <button className="hub-button primary" type="submit" disabled={telegramBusy || !telegramPhone.trim()}>{telegramBusy ? "Inatuma code..." : "Tuma Telegram login code"}</button>
+          </form>
+        ) : (
+          <div className="hub-telegram-step"><p>Weka API ID na API HASH uliopata kupitia my.telegram.org, kisha hifadhi ili kuanza kuunganisha akaunti.</p></div>
+        )}
+      </section>
 
       <section className="hub-panel">
         <div className="hub-section-title"><div><h2>Ongeza movie au file</h2><p>Unaweza kupakia file au kutumia link ya Telegram/external host.</p></div></div>
