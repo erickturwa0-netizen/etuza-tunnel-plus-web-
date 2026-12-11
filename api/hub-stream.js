@@ -3,6 +3,53 @@ import { createDecipheriv, createHmac, timingSafeEqual } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 
+ 
+// Vercel may invoke this handler repeatedly in the same warm instance.
+// Reuse one MTProto connection instead of reconnecting for every HTTP Range
+// request made by Android's video player. This avoids a connection storm when
+// several viewers seek or buffer at the same time.
+let sharedTelegramClient = null;
+let sharedTelegramSession = null;
+let sharedTelegramConnectPromise = null;
+
+async function getSharedTelegramClient(session, apiId, apiHash) {
+  if (sharedTelegramClient && sharedTelegramSession === session) {
+    if (sharedTelegramConnectPromise) await sharedTelegramConnectPromise;
+    return sharedTelegramClient;
+  }
+
+  // If the admin replaced the Telegram session, finish any in-flight setup
+  // before replacing the cached client.
+  if (sharedTelegramConnectPromise) {
+    try { await sharedTelegramConnectPromise; } catch { /* replace failed client below */ }
+  }
+  if (sharedTelegramClient) {
+    const previous = sharedTelegramClient;
+    sharedTelegramClient = null;
+    sharedTelegramSession = null;
+    try { await previous.disconnect(); } catch { /* ignore stale connection cleanup */ }
+  }
+
+  const client = new TelegramClient(new StringSession(session), apiId, apiHash, { connectionRetries: 3 });
+  sharedTelegramClient = client;
+  sharedTelegramSession = session;
+  const connecting = client.connect();
+  sharedTelegramConnectPromise = connecting;
+  try {
+    await connecting;
+    return client;
+  } catch (error) {
+    if (sharedTelegramClient === client) {
+      sharedTelegramClient = null;
+      sharedTelegramSession = null;
+    }
+    try { await client.disconnect(); } catch { /* ignore failed connection cleanup */ }
+    throw error;
+  } finally {
+    if (sharedTelegramConnectPromise === connecting) sharedTelegramConnectPromise = null;
+  }
+}
+
 function decrypt(value) {
   const [version, iv, data, tag] = String(value || "").split(".");
   if (version !== "v1" || !iv || !data || !tag) throw new Error("Invalid encrypted Telegram setting");
@@ -85,8 +132,7 @@ export default async function handler(req, res) {
       return fail(res, 503, "Telegram credentials si sahihi.");
     }
 
-    client = new TelegramClient(new StringSession(session), apiId, apiHash, { connectionRetries: 2 });
-    await client.connect();
+    client = await getSharedTelegramClient(session, apiId, apiHash);
     if (!await client.checkAuthorization()) return fail(res, 503, "Telegram session imeisha. Unganisha tena.");
 
     const message = await client.getMessageByLink(content.telegram_source_url);
@@ -195,8 +241,7 @@ export default async function handler(req, res) {
     if (!res.headersSent) return fail(res, 502, "Imeshindikana kupokea media kutoka Telegram. Jaribu tena.");
     if (!res.destroyed) res.destroy(error);
   } finally {
-    if (client) {
-      try { await client.disconnect(); } catch { /* ignore transport cleanup errors */ }
-    }
+    // Keep the shared Telegram connection alive for subsequent Range requests
+    // handled by this warm serverless instance. Do not disconnect per response.
   }
 }
