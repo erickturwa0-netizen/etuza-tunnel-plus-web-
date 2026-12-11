@@ -218,9 +218,9 @@ tr:hover td { background: rgba(137,168,211,.025); }
   .login-card h2 { font-size: 29px; }
   .sidebar { position: fixed; inset: auto 0 0; width: 100%; height: 66px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); background: rgba(10,21,36,.96); backdrop-filter: blur(16px); }
   .side-brand, .side-caption, .sidebar-bottom { display: none; }
-  .nav-list { height: 100%; display: grid; grid-template-columns: repeat(3,1fr); gap: 5px; }
-  .nav-item { flex-direction: column; justify-content: center; gap: 4px; padding: 6px 2px; font-size: 9px; }
-  .nav-item .icon { width: 18px; height: 18px; }
+  .nav-list { height: 100%; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+  .nav-item { min-width: 0; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 1px; font-size: 8px; white-space: nowrap; }
+  .nav-item .icon { width: 17px; height: 17px; }
   .nav-count { display: none; }
   .main-area { width: 100%; margin-left: 0; padding-bottom: 70px; }
   .topbar { height: 60px; padding: 0 15px; }
