@@ -1,0 +1,130 @@
+import { createClient } from "@supabase/supabase-js";
+import { createDecipheriv, createHmac, timingSafeEqual } from "node:crypto";
+import { TelegramClient } from "teleproto";
+import { StringSession } from "teleproto/sessions";
+
+function decrypt(value) {
+  const [version, iv, data, tag] = String(value || "").split(".");
+  if (version !== "v1" || !iv || !data || !tag) throw new Error("Invalid encrypted Telegram setting");
+  const key = Buffer.from(process.env.TELEGRAM_SECRET_ENCRYPTION_KEY || "", "base64");
+  if (key.length !== 32) throw new Error("Telegram encryption is not configured");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
+}
+
+function signatureFor(contentId, deviceId, exp) {
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  if (!secret) throw new Error("Hub service is not configured");
+  return createHmac("sha256", secret).update(contentId + "|" + deviceId + "|" + exp).digest("base64url");
+}
+
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a || ""));
+  const right = Buffer.from(String(b || ""));
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function fail(res, status, message) {
+  res.setHeader("Cache-Control", "no-store, private");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  return res.status(status).json({ error: message });
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.setHeader("Allow", "GET, HEAD");
+    return fail(res, 405, "Method not allowed");
+  }
+
+  const { id, device, exp, sig } = req.query || {};
+  const contentId = String(id || "");
+  const deviceId = String(device || "");
+  const expires = Number(exp);
+  if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128 ||
+      !Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) ||
+      expires > Math.floor(Date.now() / 1000) + 25 * 60) {
+    return fail(res, 403, "Media link imeisha au si sahihi.");
+  }
+
+  try {
+    if (!safeEqual(signatureFor(contentId, deviceId, String(expires)), sig)) {
+      return fail(res, 403, "Media link haijathibitishwa.");
+    }
+  } catch {
+    return fail(res, 503, "Hub service haijasanidiwa.");
+  }
+
+  const supabaseUrl = process.env.VITE_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) return fail(res, 503, "Hub service haijasanidiwa.");
+
+  const admin = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  let client;
+  try {
+    const { data: content, error: contentError } = await admin.from("hub_content")
+      .select("content_type,mime_type,file_name,telegram_source_url,is_published")
+      .eq("id", contentId).maybeSingle();
+    if (contentError || !content || !content.is_published || !content.telegram_source_url) {
+      return fail(res, 404, "Media haipatikani.");
+    }
+
+    const { data: settings, error: settingsError } = await admin.from("hub_telegram_settings")
+      .select("api_id_enc,api_hash_enc,session_enc,status").eq("id", 1).maybeSingle();
+    if (settingsError || !settings || settings.status !== "connected" || !settings.session_enc) {
+      return fail(res, 503, "Akaunti ya Telegram haijaunganishwa.");
+    }
+
+    const apiId = Number(decrypt(settings.api_id_enc));
+    const apiHash = decrypt(settings.api_hash_enc);
+    const session = decrypt(settings.session_enc);
+    if (!Number.isSafeInteger(apiId) || apiId <= 0 || !/^[a-f0-9]{32}$/i.test(apiHash)) {
+      return fail(res, 503, "Telegram credentials si sahihi.");
+    }
+
+    client = new TelegramClient(new StringSession(session), apiId, apiHash, { connectionRetries: 2 });
+    await client.connect();
+    if (!await client.checkAuthorization()) return fail(res, 503, "Telegram session imeisha. Unganisha tena.");
+
+    const message = await client.getMessageByLink(content.telegram_source_url);
+    if (!message || !message.media) return fail(res, 404, "Telegram media haipatikani.");
+
+    const mime = String(content.mime_type || "application/octet-stream").toLowerCase();
+    const isFile = content.content_type === "file";
+    const isMovie = content.content_type === "movie";
+    const isImage = content.content_type === "image";
+    if (!isFile && !isMovie && !isImage) return fail(res, 415, "Aina hii ya media haitumiki.");
+
+    const document = message.media.document;
+    const size = Number(document?.size || 0);
+    res.statusCode = 200;
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Cache-Control", "no-store, private");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Accept-Ranges", "none");
+    if (size > 0) res.setHeader("Content-Length", String(size));
+    const fileName = String(content.file_name || (isMovie ? "etuza-video.mp4" : isImage ? "etuza-image" : "etuza-download"))
+      .replace(/[\\r\\n"]/g, "_").slice(0, 150);
+    res.setHeader("Content-Disposition", (isFile ? "attachment" : "inline") + '; filename="' + fileName + '"');
+
+    if (req.method === "HEAD") return res.end();
+
+    for await (const chunk of client.iterDownload(message)) {
+      if (res.destroyed) break;
+      if (!res.write(Buffer.from(chunk))) {
+        await new Promise(resolve => res.once("drain", resolve));
+      }
+    }
+    if (!res.destroyed) res.end();
+  } catch (error) {
+    if (!res.headersSent) return fail(res, 502, "Imeshindikana kupokea media kutoka Telegram. Jaribu tena.");
+    if (!res.destroyed) res.destroy(error);
+  } finally {
+    if (client) {
+      try { await client.disconnect(); } catch { /* ignore transport cleanup errors */ }
+    }
+  }
+}
