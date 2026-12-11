@@ -143,7 +143,7 @@ Deno.serve(async (req: Request) => {
     }
     return reply(200, {
       valid: true, deviceToken: returnedToken, remainingText: remainingText(expiresAt), expiresAt,
-      streamUrl: content.content_type === "movie" && !content.telegram_source_url ? (content.media_url || signedUrl) : null,
+      streamUrl: content.telegram_source_url || (content.content_type === "movie" ? (content.media_url || signedUrl) : null),
       imageUrl: content.content_type === "image" && !content.telegram_source_url ? signedUrl : null,
       telegramPostUrl: content.telegram_source_url || null,
       mimeType: content.mime_type || null,
