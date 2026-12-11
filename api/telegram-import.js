@@ -239,6 +239,7 @@ export default async function handler(req, res) {
     }
 
     uploadedMediaPath = null;
+    uploadedCoverPath = null;
     return reply(res, 200, {
       ok: true,
       id: inserted.id,
