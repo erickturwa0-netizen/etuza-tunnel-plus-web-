@@ -129,7 +129,7 @@ export default async function handler(req, res) {
   const expires = Number(exp);
   if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128 ||
       !Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) ||
-      expires > Math.floor(Date.now() / 1000) + 25 * 60) {
+      expires > Math.floor(Date.now() / 1000) + 24 * 60 * 60 + 5 * 60) {
     return respondFail(403, "Media link imeisha au si sahihi.");
   }
 
