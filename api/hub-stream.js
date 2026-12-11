@@ -98,13 +98,18 @@ export default async function handler(req, res) {
     const isImage = content.content_type === "image";
     if (!isFile && !isMovie && !isImage) return fail(res, 415, "Aina hii ya media haitumiki.");
 
-    // GramJS/teleproto iterDownload expects the underlying Telegram file
-    // (Document or Photo), not the enclosing Message object.
-    const telegramFile = message.media.document || message.media.photo;
-    if (!telegramFile) return fail(res, 415, "Telegram post haina media inayoweza kutiririshwa.");
-    const size = Number(telegramFile.size || 0);
+    // teleproto iterDownload accepts MessageMediaDocument / MessageMediaPhoto
+    // (message.media) or the whole Message. The nested .document/.photo values
+    // are raw Telegram Document/Photo objects and are not the expected input.
+    const telegramMedia = message.media;
+    const document = telegramMedia.document;
+    if (!document && !telegramMedia.photo) {
+      return fail(res, 415, "Telegram post haina video, picha au faili linaloweza kutiririshwa.");
+    }
+    const size = Number(document?.size || 0);
+    const detectedMime = String(document?.mimeType || mime || "application/octet-stream").toLowerCase();
     res.statusCode = 200;
-    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Type", detectedMime);
     res.setHeader("Cache-Control", "no-store, private");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Accept-Ranges", "none");
@@ -115,7 +120,7 @@ export default async function handler(req, res) {
 
     if (req.method === "HEAD") return res.end();
 
-    for await (const chunk of client.iterDownload(telegramFile)) {
+    for await (const chunk of client.iterDownload(telegramMedia)) {
       if (res.destroyed) break;
       if (!res.write(Buffer.from(chunk))) {
         await new Promise(resolve => res.once("drain", resolve));
@@ -123,6 +128,7 @@ export default async function handler(req, res) {
     }
     if (!res.destroyed) res.end();
   } catch (error) {
+    console.error("[hub-stream] Telegram media stream failed:", error?.stack || error);
     if (!res.headersSent) return fail(res, 502, "Imeshindikana kupokea media kutoka Telegram. Jaribu tena.");
     if (!res.destroyed) res.destroy(error);
   } finally {
