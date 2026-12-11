@@ -1,0 +1,111 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Content-Type": "application/json",
+  "Cache-Control": "no-store",
+};
+function reply(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+function remainingText(expiresAt: string): string {
+  const ms = Math.max(0, new Date(expiresAt).getTime() - Date.now());
+  const days = Math.floor(ms / 86400000);
+  const hours = Math.floor((ms % 86400000) / 3600000);
+  const minutes = Math.max(1, Math.floor((ms % 3600000) / 60000));
+  if (days > 0) return days + " siku " + hours + " saa";
+  if (hours > 0) return hours + " saa " + minutes + " dakika";
+  return minutes + " dakika";
+}
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceKey) return reply(503, { error: "Hub service is not configured" });
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const path = new URL(req.url).pathname.replace(/\/+$/, "");
+
+  if (req.method === "GET" && path.endsWith("/catalog")) {
+    const { data, error } = await admin.from("hub_content")
+      .select("id,title,description,content_type,cover_url,created_at")
+      .eq("is_published", true).order("created_at", { ascending: false });
+    if (error) return reply(503, { error: "Catalog is temporarily unavailable" });
+    return reply(200, { items: (data || []).map(item => ({
+      id: item.id, title: item.title, description: item.description,
+      type: item.content_type, coverUrl: item.cover_url,
+    })) });
+  }
+
+  if (req.method === "POST" && path.endsWith("/verify")) {
+    let body: Record<string, unknown>;
+    try { body = await req.json(); } catch { return reply(400, { valid: false, message: "Invalid request" }); }
+    const code = String(body.code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const contentId = String(body.contentId || "").trim();
+    const deviceId = String(body.deviceId || "").trim();
+    if (code.length < 8 || code.length > 80 || !/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128) {
+      return reply(400, { valid: false, message: "Code, content or device details are invalid" });
+    }
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const { count: attempts } = await admin.from("hub_access_attempts")
+      .select("id", { count: "exact", head: true }).eq("device_id", deviceId).gte("attempted_at", tenMinutesAgo);
+    if ((attempts || 0) >= 10) return reply(429, { valid: false, message: "Majaribio mengi. Subiri dakika chache." });
+    const codeHash = await sha256(code);
+    const { data: accessCode, error: codeError } = await admin.from("hub_access_codes")
+      .select("id,duration_seconds,device_limit,redeem_by,revoked_at")
+      .eq("code_hash", codeHash).maybeSingle();
+    if (codeError || !accessCode || accessCode.revoked_at || new Date(accessCode.redeem_by).getTime() <= Date.now()) {
+      await admin.from("hub_access_attempts").insert({ device_id: deviceId });
+      return reply(403, { valid: false, message: "Code si sahihi, imeisha muda au imefutwa." });
+    }
+    const { data: content, error: contentError } = await admin.from("hub_content")
+      .select("id,content_type,media_url,download_url,media_path,file_name")
+      .eq("id", contentId).eq("is_published", true).maybeSingle();
+    if (contentError || !content) return reply(404, { valid: false, message: "Maudhui haya hayapatikani." });
+    const { data: existing, error: existingError } = await admin.from("hub_device_access")
+      .select("id,expires_at,revoked_at").eq("access_code_id", accessCode.id).eq("device_id", deviceId).maybeSingle();
+    if (existingError) return reply(503, { valid: false, message: "Imeshindikana kuhakiki ruhusa." });
+    if (existing?.revoked_at) return reply(403, { valid: false, message: "Ruhusa ya kifaa hiki imefutwa." });
+    if (existing && new Date(existing.expires_at).getTime() <= Date.now()) {
+      return reply(403, { valid: false, message: "Muda wa access code kwenye kifaa hiki umeisha." });
+    }
+    const now = new Date();
+    let expiresAt: string;
+    if (existing) {
+      expiresAt = existing.expires_at;
+      const { error } = await admin.from("hub_device_access").update({ last_seen_at: now.toISOString() }).eq("id", existing.id);
+      if (error) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
+    } else {
+      const { count, error: countError } = await admin.from("hub_device_access")
+        .select("id", { count: "exact", head: true }).eq("access_code_id", accessCode.id);
+      if (countError) return reply(503, { valid: false, message: "Imeshindikana kuangalia idadi ya vifaa." });
+      if ((count || 0) >= accessCode.device_limit) return reply(403, { valid: false, message: "Code hii imetumika kwenye idadi ya juu ya vifaa." });
+      expiresAt = new Date(now.getTime() + accessCode.duration_seconds * 1000).toISOString();
+      const { error } = await admin.from("hub_device_access").insert({
+        access_code_id: accessCode.id, device_id: deviceId, device_label: "Android device",
+        activated_at: now.toISOString(), last_seen_at: now.toISOString(), expires_at: expiresAt,
+      });
+      if (error) return reply(503, { valid: false, message: "Imeshindikana kuanzisha ruhusa ya kifaa." });
+    }
+    let signedUrl: string | null = null;
+    if (content.media_path) {
+      const { data: signed, error } = await admin.storage.from("hub-media").createSignedUrl(
+        content.media_path, 3600, { download: content.content_type === "file" ? (content.file_name || true) : false }
+      );
+      if (error || !signed?.signedUrl) return reply(503, { valid: false, message: "Faili halipatikani kwa sasa." });
+      signedUrl = signed.signedUrl;
+    }
+    return reply(200, {
+      valid: true, remainingText: remainingText(expiresAt), expiresAt,
+      streamUrl: content.content_type === "movie" ? (content.media_url || signedUrl) : null,
+      downloadUrl: content.download_url || (content.content_type === "file" ? (content.media_url || signedUrl) : signedUrl),
+    });
+  }
+  return reply(404, { error: "Route not found" });
+});
