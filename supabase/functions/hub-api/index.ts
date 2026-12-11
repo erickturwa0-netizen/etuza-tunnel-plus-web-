@@ -23,6 +23,21 @@ async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
 }
+
+async function signedTelegramMediaUrl(contentId: string, deviceId: string): Promise<string> {
+  const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!secret) throw new Error("Hub signing is not configured");
+  const expires = Math.floor(Date.now() / 1000) + 20 * 60;
+  const payload = contentId + "|" + deviceId + "|" + expires;
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  const sig = btoa(String.fromCharCode(...signature)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return "https://etuza-tunnel-plus-web.vercel.app/api/hub-stream?id=" +
+    encodeURIComponent(contentId) + "&device=" + encodeURIComponent(deviceId) +
+    "&exp=" + expires + "&sig=" + encodeURIComponent(sig);
+}
 function newDeviceToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -141,14 +156,31 @@ Deno.serve(async (req: Request) => {
       if (error || !signed?.signedUrl) return reply(503, { valid: false, message: "Faili halipatikani kwa sasa." });
       signedUrl = signed.signedUrl;
     }
+
+    let telegramMediaUrl: string | null = null;
+    if (content.telegram_source_url && ["movie", "file", "image"].includes(content.content_type)) {
+      try {
+        telegramMediaUrl = await signedTelegramMediaUrl(contentId, deviceId);
+      } catch {
+        return reply(503, { valid: false, message: "Telegram media streaming haijasanidiwa." });
+      }
+    }
+
     return reply(200, {
       valid: true, deviceToken: returnedToken, remainingText: remainingText(expiresAt), expiresAt,
-      streamUrl: content.telegram_source_url || (content.content_type === "movie" ? (content.media_url || signedUrl) : null),
-      imageUrl: content.content_type === "image" && !content.telegram_source_url ? signedUrl : null,
-      telegramPostUrl: content.telegram_source_url || null,
+      streamUrl: content.content_type === "movie"
+        ? (telegramMediaUrl || content.media_url || signedUrl)
+        : null,
+      imageUrl: content.content_type === "image"
+        ? (telegramMediaUrl || (!content.telegram_source_url ? signedUrl : null))
+        : null,
+      telegramPostUrl: content.telegram_source_url && !["movie", "file", "image"].includes(content.content_type)
+        ? content.telegram_source_url : null,
       mimeType: content.mime_type || null,
       fileName: content.file_name || null,
-      downloadUrl: content.telegram_source_url ? null : (content.download_url || (content.content_type === "file" ? (content.media_url || signedUrl) : signedUrl)),
+      downloadUrl: content.content_type === "file"
+        ? (telegramMediaUrl || content.download_url || content.media_url || signedUrl)
+        : (content.telegram_source_url ? null : (content.download_url || signedUrl)),
     });
   }
   return reply(404, { error: "Route not found" });
