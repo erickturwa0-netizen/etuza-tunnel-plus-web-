@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
+import { telegramProxyTransport } from "./_lib/telegram-proxy.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -89,9 +90,11 @@ async function updateSettings(db, values) {
   if (error) throw new Error("Telegram settings could not be saved");
 }
 
-function makeClient(apiId, apiHash, session = "") {
+function makeClient(apiId, apiHash, session = "", settings = null) {
+  const transport = telegramProxyTransport(settings);
   return new TelegramClient(new StringSession(session), apiId, apiHash, {
     connectionRetries: 2,
+    ...(transport ? { transport } : {}),
   });
 }
 
@@ -130,6 +133,10 @@ export default async function handler(req, res) {
       displayName: row?.telegram_display_name || null,
       codeDelivery: row?.code_delivery || null,
       updatedAt: row?.updated_at || null,
+      proxyEnabled: Boolean(row?.proxy_enabled),
+      proxyConfigured: Boolean(row?.proxy_host && row?.proxy_port && row?.proxy_secret_enc),
+      proxyHost: row?.proxy_host || null,
+      proxyPort: row?.proxy_port || null,
     });
   }
 
@@ -139,6 +146,65 @@ export default async function handler(req, res) {
     encryptionKey();
   } catch {
     return reply(res, 503, { error: "Telegram encryption key haijawekwa kwenye server." });
+  }
+
+  if (action === "saveProxy") {
+    const enabled = body.enabled === true;
+    const host = String(body.host ?? row?.proxy_host ?? "").trim();
+    const portText = String(body.port ?? row?.proxy_port ?? "").trim();
+    const port = portText ? Number(portText) : null;
+    const secretInput = typeof body.secret === "string" ? body.secret.trim() : "";
+    const secretEnc = secretInput ? encrypt(secretInput) : (row?.proxy_secret_enc || null);
+
+    if (host && (!/^[a-z0-9.-]+$/i.test(host) || host.includes(".."))) {
+      return reply(res, 400, { error: "MTProxy host si sahihi." });
+    }
+    if (portText && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+      return reply(res, 400, { error: "MTProxy port lazima iwe kati ya 1 na 65535." });
+    }
+    if (enabled && (!host || !port || !secretEnc)) {
+      return reply(res, 400, { error: "Weka host, port na secret ya MTProxy kabla ya kuiwasha." });
+    }
+    try {
+      await updateSettings(auth.client, {
+        proxy_enabled: enabled,
+        proxy_host: host || null,
+        proxy_port: port,
+        proxy_secret_enc: secretEnc,
+        updated_by: auth.user.id,
+      });
+      return reply(res, 200, {
+        ok: true,
+        proxyEnabled: enabled,
+        proxyConfigured: Boolean(host && port && secretEnc),
+        proxyHost: host || null,
+        proxyPort: port,
+      });
+    } catch {
+      return reply(res, 503, { error: "Mipangilio ya MTProxy haijahifadhiwa. Hakikisha database migration imewekwa." });
+    }
+  }
+
+  if (action === "testProxy") {
+    if (!row?.proxy_enabled) return reply(res, 409, { error: "Washa MTProxy na hifadhi mipangilio kwanza." });
+    if (row.status !== "connected" || !row.session_enc) {
+      return reply(res, 409, { error: "Unganisha akaunti ya Telegram kwanza kabla ya kupima proxy." });
+    }
+    let client;
+    try {
+      const credentials = await loadCredentials(row);
+      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
+      await client.connect();
+      const authorized = await client.checkAuthorization();
+      if (!authorized) return reply(res, 409, { error: "Proxy imefikiwa lakini Telegram session imeisha. Unganisha tena." });
+      return reply(res, 200, { ok: true, message: "MTProxy imeunganishwa na Telegram kwa mafanikio." });
+    } catch (error) {
+      return reply(res, 502, { error: safeTelegramError(error) });
+    } finally {
+      if (client) {
+        try { await client.disconnect(); } catch { /* ignore test connection cleanup */ }
+      }
+    }
   }
 
   if (action === "saveCredentials") {
@@ -181,7 +247,7 @@ export default async function handler(req, res) {
     let client;
     try {
       const credentials = await loadCredentials(row);
-      client = makeClient(credentials.apiId, credentials.apiHash);
+      client = makeClient(credentials.apiId, credentials.apiHash, "", row);
       await client.connect();
       const result = await client.sendCode(credentials, phone);
       if (result.emailRequired || result.emailCodeSent) {
@@ -233,7 +299,7 @@ export default async function handler(req, res) {
       const credentials = await loadCredentials(row);
       const phone = decrypt(row.phone_enc);
       const phoneCodeHash = decrypt(row.phone_code_hash_enc);
-      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc));
+      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
       await client.connect();
       try {
         const result = await client.invoke(new Api.auth.SignIn({
@@ -294,7 +360,7 @@ export default async function handler(req, res) {
     let client;
     try {
       const credentials = await loadCredentials(row);
-      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc));
+      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
       await client.connect();
       const user = await client.signInWithPassword(credentials, {
         password: async () => password,
@@ -332,7 +398,7 @@ export default async function handler(req, res) {
     try {
       if (row.session_enc) {
         const credentials = await loadCredentials(row);
-        client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc));
+        client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
         await client.connect();
         try { await client.logOut(); } catch { /* clear locally even if Telegram already revoked it */ }
       }
