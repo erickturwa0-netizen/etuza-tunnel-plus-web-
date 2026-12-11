@@ -54,3 +54,23 @@ For a single saved SSH credential, the authenticated `GET /api/ssh-secret?profil
 The admin console includes an optional global connection gate. When enabled, an unapproved device receives a single persisted 60-second grace window; restarting the app does not reset that window. Admin-generated codes are SHA-256 hashed before storage, redeem once, bind to one Android device identifier, and grant access for the selected duration. Unredeemed codes expire after 24 hours. The mobile app polls the policy endpoint and disconnects when the grace period or approved access expires.
 
 The gate is enforced by the official ETUZA app. For strong protection against modified clients or users extracting shared SSH credentials, configure unique per-device SSH accounts or server-side authorization/quotas on the SSH/Slipstream server as well.
+
+
+## ETUZA HUB module
+
+The admin console now includes a separate **ETUZA HUB** navigation section under the existing admin sign-in. HUB records are isolated from VPN tables and use their own tables:
+
+- `hub_content` — movies/files catalogue and media metadata
+- `hub_access_codes` — hashed access codes, duration, device limit and revocation
+- `hub_device_access` — per-device activation and expiry
+- `hub_access_attempts` — failed-code attempt throttling
+
+Storage is also separate: `hub-covers` is a public-read cover bucket with admin-only uploads, while `hub-media` is private and served to authorized devices through short-lived signed URLs.
+
+The Android app calls the Supabase Edge Function `hub-api`:
+- `GET /functions/v1/hub-api/catalog` — published metadata only; media URLs are not exposed.
+- `POST /functions/v1/hub-api/verify` — validates the access code and device, then returns a temporary media URL.
+
+The HUB API is independent of the VPN app endpoints. Admin access uses the existing Supabase Auth session and the existing `app_metadata.role = admin` authorization claim. Do not put the Supabase service-role key in the browser or Android app.
+
+External Telegram links may not support direct playback or seeking. For reliable seeking, use a direct media source or a suitable authorized streaming proxy. Large uploads may be limited by the Supabase Storage plan.
