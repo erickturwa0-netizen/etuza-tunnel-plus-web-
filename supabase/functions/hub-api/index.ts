@@ -27,7 +27,8 @@ async function sha256(value: string): Promise<string> {
 async function signedTelegramMediaUrl(contentId: string, deviceId: string): Promise<string> {
   const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!secret) throw new Error("Hub signing is not configured");
-  const expires = Math.floor(Date.now() / 1000) + 20 * 60;
+  // Keep the device-signed URL valid for long mobile streams and resumable downloads.
+  const expires = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
   const payload = contentId + "|" + deviceId + "|" + expires;
   const key = await crypto.subtle.importKey(
     "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
