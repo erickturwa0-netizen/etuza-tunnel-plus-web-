@@ -33,7 +33,7 @@ async function signedTelegramMediaUrl(contentId: string, deviceId: string): Prom
     "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
   );
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
-  const sig = btoa(String.fromCharCode(...signature)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const sig = btoa(String.fromCharCode(...signature)).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
   return "https://etuza-tunnel-plus-web.vercel.app/api/hub-stream?id=" +
     encodeURIComponent(contentId) + "&device=" + encodeURIComponent(deviceId) +
     "&exp=" + expires + "&sig=" + encodeURIComponent(sig);
