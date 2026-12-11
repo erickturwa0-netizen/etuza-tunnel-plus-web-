@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createDecipheriv, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
-import { telegramProxyTransport, telegramProxyFingerprint } from "./_lib/telegram-proxy.js";
+import { telegramProxyTransport, telegramProxyFingerprint } from "../lib/telegram-proxy.js";
 
  
 // Vercel may invoke this handler repeatedly in the same warm instance.
