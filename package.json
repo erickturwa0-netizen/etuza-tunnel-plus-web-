@@ -11,7 +11,8 @@
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "teleproto": "1.236.0"
   },
   "devDependencies": {
     "@types/react": "19.2.2",
