@@ -93,6 +93,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramPassword, setTelegramPassword] = useState("");
   const [telegramPostUrl, setTelegramPostUrl] = useState("");
   const [telegramPostTitle, setTelegramPostTitle] = useState("");
+  const [telegramPostCover, setTelegramPostCover] = useState<File | null>(null);
   const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState("");
@@ -227,18 +228,32 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
   async function importTelegramPost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!supabase) return;
     setTelegramImportBusy(true); setError(""); setNotice("");
     try {
+      let coverUrl: string | null = null;
+      if (telegramPostCover) {
+        const path = "covers/" + crypto.randomUUID() + "-" + telegramPostCover.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const { error: coverError } = await supabase.storage.from("hub-covers").upload(path, telegramPostCover, {
+          contentType: telegramPostCover.type || "image/jpeg",
+          upsert: false,
+        });
+        if (coverError) throw coverError;
+        coverUrl = supabase.storage.from("hub-covers").getPublicUrl(path).data.publicUrl;
+      }
       const result = await telegramRequest({
         link: telegramPostUrl.trim(),
         title: telegramPostTitle.trim(),
+        coverUrl,
       }, "/api/telegram-import");
-      setTelegramPostUrl(""); setTelegramPostTitle("");
+      setTelegramPostUrl(""); setTelegramPostTitle(""); setTelegramPostCover(null);
+      const coverInput = document.getElementById("hub-telegram-cover") as HTMLInputElement | null;
+      if (coverInput) coverInput.value = "";
       const typeLabel = result.type === "movie" ? "video" : result.type === "image" ? "picha" : "file";
-      setNotice("Telegram post imeingizwa: " + result.title + " (" + typeLabel + "). Inaonekana kwenye catalog ya ETUZA HUB.");
+      setNotice("Link ya Telegram imehifadhiwa: " + result.title + " (" + typeLabel + "). Media yenyewe imebaki Telegram.");
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Imeshindikana kuingiza Telegram post.");
+      setError(e instanceof Error ? e.message : "Imeshindikana kuhifadhi Telegram link.");
     } finally {
       setTelegramImportBusy(false);
     }
@@ -443,7 +458,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
       <section className="hub-panel hub-telegram-import-panel">
         <div className="hub-section-title">
-          <div><h2>Import Telegram post</h2><p>Bandika link ya post yenye video, picha au document. ETUZA HUB itachukua media na kuihifadhi kwenye private Storage.</p></div>
+          <div><h2>Import Telegram post</h2><p>Bandika link ya Telegram post. ETUZA HUB itahifadhi link na taarifa tu; video, picha na file zitabaki Telegram.</p></div>
         </div>
         {telegramState.status === "connected" ? (
           <form className="hub-form" onSubmit={importTelegramPost}>
@@ -453,11 +468,14 @@ export default function HubAdmin({ userId }: { userId: string }) {
             <label className="wide">Jina la maudhui (hiari)
               <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
             </label>
+            <label className="wide">Cover image (hiari — picha ya cover pekee ndiyo inapakiwa)
+              <input id="hub-telegram-cover" type="file" accept="image/*" onChange={e => setTelegramPostCover(e.target.files?.[0] || null)} />
+            </label>
             <div className="hub-form-actions">
               <button className="hub-button primary" type="submit" disabled={telegramImportBusy || !telegramPostUrl.trim()}>
                 {telegramImportBusy ? "Inaingiza post..." : "＋ Import Telegram post"}
               </button>
-              <small>Inaruhusiwa hadi 45 MB kwa post kwa sasa. Akaunti ya Telegram lazima iwe na ruhusa ya kuona channel/post hiyo.</small>
+              <small>Hakuna video au document inayopakiwa Supabase. Simu ya mtumiaji ita-load post kutoka Telegram kwa internet yake. Public Telegram posts ndizo zinaweza ku-embed.</small>
             </div>
           </form>
         ) : (
