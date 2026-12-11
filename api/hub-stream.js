@@ -114,7 +114,7 @@ export default async function handler(req, res) {
     let rangeEnd = size > 0 ? size - 1 : -1;
     let partial = false;
     if (rangeHeader) {
-      const match = /^bytes=(\\d*)-(\\d*)$/.exec(rangeHeader.trim());
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
       if (!match || size <= 0 || (!match[1] && !match[2])) {
         res.setHeader("Content-Range", size > 0 ? "bytes */" + size : "bytes */*");
         return fail(res, 416, "Video range haikubaliki.");
