@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
-import { telegramProxyTransport } from "./_lib/telegram-proxy.js";
+import { telegramProxyTransport } from "../lib/telegram-proxy.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
