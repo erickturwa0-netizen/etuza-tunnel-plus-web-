@@ -6,6 +6,8 @@ import { telegramProxyTransport, telegramProxyFingerprint } from "../lib/telegra
 
 const MAX_MEDIA_SIZE_BYTES = 5 * 1024 * 1024 * 1024;
 
+export const config = { maxDuration: 60 };
+
 function mimeFromFileName(fileName) {
   const extension = String(fileName || "").split(".").pop().toLowerCase();
   const types = {
