@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createDecipheriv, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
+import { telegramProxyTransport, telegramProxyFingerprint } from "./_lib/telegram-proxy.js";
 
  
 // Vercel may invoke this handler repeatedly in the same warm instance.
@@ -9,11 +10,15 @@ import { StringSession } from "teleproto/sessions";
 // request made by Android's video player. This avoids a connection storm when
 // several viewers seek or buffer at the same time.
 let sharedTelegramClient = null;
-let sharedTelegramSession = null;
+let sharedTelegramClientKey = null;
 let sharedTelegramConnectPromise = null;
 
-async function getSharedTelegramClient(session, apiId, apiHash) {
-  if (sharedTelegramClient && sharedTelegramSession === session) {
+async function getSharedTelegramClient(session, apiId, apiHash, settings) {
+  const proxyKey = telegramProxyFingerprint(settings);
+  const clientKey = createHmac("sha256", process.env.TELEGRAM_SECRET_ENCRYPTION_KEY || "etuza")
+    .update(session + "|" + apiId + "|" + apiHash + "|" + proxyKey)
+    .digest("hex");
+  if (sharedTelegramClient && sharedTelegramClientKey === clientKey) {
     if (sharedTelegramConnectPromise) await sharedTelegramConnectPromise;
     return sharedTelegramClient;
   }
@@ -26,13 +31,17 @@ async function getSharedTelegramClient(session, apiId, apiHash) {
   if (sharedTelegramClient) {
     const previous = sharedTelegramClient;
     sharedTelegramClient = null;
-    sharedTelegramSession = null;
+    sharedTelegramClientKey = null;
     try { await previous.disconnect(); } catch { /* ignore stale connection cleanup */ }
   }
 
-  const client = new TelegramClient(new StringSession(session), apiId, apiHash, { connectionRetries: 3 });
+  const transport = telegramProxyTransport(settings);
+  const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
+    connectionRetries: 3,
+    ...(transport ? { transport } : {}),
+  });
   sharedTelegramClient = client;
-  sharedTelegramSession = session;
+  sharedTelegramClientKey = clientKey;
   const connecting = client.connect();
   sharedTelegramConnectPromise = connecting;
   try {
@@ -41,7 +50,7 @@ async function getSharedTelegramClient(session, apiId, apiHash) {
   } catch (error) {
     if (sharedTelegramClient === client) {
       sharedTelegramClient = null;
-      sharedTelegramSession = null;
+      sharedTelegramClientKey = null;
     }
     try { await client.disconnect(); } catch { /* ignore failed connection cleanup */ }
     throw error;
@@ -135,7 +144,7 @@ export default async function handler(req, res) {
 
     stage = "telegram_settings_lookup";
     const { data: settings, error: settingsError } = await admin.from("hub_telegram_settings")
-      .select("api_id_enc,api_hash_enc,session_enc,status").eq("id", 1).maybeSingle();
+      .select("api_id_enc,api_hash_enc,session_enc,status,proxy_enabled,proxy_host,proxy_port,proxy_secret_enc").eq("id", 1).maybeSingle();
     if (settingsError || !settings || settings.status !== "connected" || !settings.session_enc) {
       return respondFail(503, "Akaunti ya Telegram haijaunganishwa.");
     }
@@ -149,8 +158,8 @@ export default async function handler(req, res) {
     }
 
     stage = "telegram_connect";
-    client = await getSharedTelegramClient(session, apiId, apiHash);
-    log("telegram_connected");
+    client = await getSharedTelegramClient(session, apiId, apiHash, settings);
+    log("telegram_connected", { transport: settings.proxy_enabled ? "mtproxy" : "direct" });
     stage = "telegram_authorization";
     if (!await client.checkAuthorization()) return respondFail(503, "Telegram session imeisha. Unganisha tena.");
     log("telegram_authorized");
