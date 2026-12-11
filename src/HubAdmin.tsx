@@ -484,14 +484,14 @@ export default function HubAdmin({ userId }: { userId: string }) {
       </section>
 
       <section className="hub-panel">
-        <div className="hub-section-title"><div><h2>Ongeza movie au file</h2><p>Unaweza kupakia file au kutumia link ya Telegram/external host.</p></div></div>
+        <div className="hub-section-title"><div><h2>Ongeza movie au file</h2><p>Unaweza kupakia file manually au kutumia direct media URL. Kwa Telegram post tumia sehemu ya Import Telegram hapo juu.</p></div></div>
         <form className="hub-form" onSubmit={addContent}>
           <label>Jina la maudhui<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mfano: Movie title au App name" required /></label>
           <label>Aina<select value={contentType} onChange={e => setContentType(e.target.value as "movie" | "file" | "image")}><option value="movie">Movie / Video</option><option value="image">Picha</option><option value="file">File (APK, ZIP, RAR, PDF, EXE...)</option></select></label>
           <label className="wide">Maelezo<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Maelezo mafupi ya maudhui..." rows={3} /></label>
           <label>Cover image<input id="hub-cover-file" type="file" accept="image/*" onChange={e => setCoverFile(e.target.files?.[0] || null)} /></label>
           <label>Upload movie/file<input id="hub-media-file" type="file" onChange={e => setMediaFile(e.target.files?.[0] || null)} /><small>Faili kubwa zinaweza kuwa na kikomo kulingana na mpango wa Storage. Kwa kubwa tumia link ya host.</small></label>
-          <label className="wide">Telegram / external media URL<input type="url" value={mediaUrl} onChange={e => setMediaUrl(e.target.value)} placeholder="https://t.me/... au direct media URL" /></label>
+          <label className="wide">Telegram / external media URL<input type="url" value={mediaUrl} onChange={e => setMediaUrl(e.target.value)} placeholder="https://host.example/video.mp4" /></label>
           <label className="wide">Download URL (hiari)<input type="url" value={downloadUrl} onChange={e => setDownloadUrl(e.target.value)} placeholder="https://..." /></label>
           <div className="hub-form-actions"><button className="hub-button primary" type="submit" disabled={saving}>{saving ? "Inahifadhi..." : "＋ Hifadhi maudhui"}</button></div>
         </form>
