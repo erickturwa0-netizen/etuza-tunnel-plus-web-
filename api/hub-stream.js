@@ -4,6 +4,23 @@ import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport, telegramProxyFingerprint } from "../lib/telegram-proxy.js";
 
+const MAX_MEDIA_SIZE_BYTES = 5 * 1024 * 1024 * 1024;
+
+export const config = { maxDuration: 60 };
+
+function mimeFromFileName(fileName) {
+  const extension = String(fileName || "").split(".").pop().toLowerCase();
+  const types = {
+    mp4: "video/mp4", m4v: "video/x-m4v", mov: "video/quicktime",
+    mkv: "video/x-matroska", webm: "video/webm", avi: "video/x-msvideo",
+    flv: "video/x-flv", ts: "video/mp2t", mpeg: "video/mpeg",
+    mpg: "video/mpeg", m4p: "video/mp4", "3gp": "video/3gpp",
+    ogv: "video/ogg", wmv: "video/x-ms-wmv", m3u8: "application/vnd.apple.mpegurl",
+    mpd: "application/dash+xml"
+  };
+  return types[extension] || "";
+}
+
  
 // Vercel may invoke this handler repeatedly in the same warm instance.
 // Reuse one MTProto connection instead of reconnecting for every HTTP Range
@@ -184,8 +201,18 @@ export default async function handler(req, res) {
       return respondFail(415, "Telegram post haina video, picha au faili linaloweza kutiririshwa.");
     }
     const size = Number(document?.size || 0);
-    const rawMime = String(document?.mimeType || mime || "application/octet-stream").toLowerCase();
-    const detectedMime = isMovie && !rawMime.startsWith("video/") ? "video/mp4" : rawMime;
+    const fileName = String(content.file_name || document?.attributes?.find(attribute => attribute?.fileName)?.fileName ||
+      (isMovie ? "etuza-video" : isImage ? "etuza-image" : "etuza-download"))
+      .replace(/[\\r\\n"]/g, "_").slice(0, 150);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      return respondFail(502, "Telegram imerudisha ukubwa wa media usio sahihi.");
+    }
+    if (size > MAX_MEDIA_SIZE_BYTES) {
+      return respondFail(413, "Media imezidi kikomo cha ETUZA HUB cha 5 GB.");
+    }
+    const rawMime = String(document?.mimeType || mime || "").toLowerCase();
+    const isGenericMime = !rawMime || rawMime === "application/octet-stream" || rawMime === "binary/octet-stream";
+    const detectedMime = isGenericMime ? (mimeFromFileName(fileName) || "application/octet-stream") : rawMime;
     stage = "http_range_validation";
     const rangeHeader = String(req.headers.range || "");
     let rangeStart = 0;
@@ -223,8 +250,6 @@ export default async function handler(req, res) {
     res.setHeader("Accept-Ranges", size > 0 ? "bytes" : "none");
     if (size > 0) res.setHeader("Content-Length", String(responseLength));
     if (partial) res.setHeader("Content-Range", "bytes " + rangeStart + "-" + rangeEnd + "/" + size);
-    const fileName = String(content.file_name || (isMovie ? "etuza-video.mp4" : isImage ? "etuza-image" : "etuza-download"))
-      .replace(/[\\r\\n"]/g, "_").slice(0, 150);
     res.setHeader("Content-Disposition", (isFile ? "attachment" : "inline") + '; filename="' + fileName + '"');
 
     if (req.method === "HEAD") return res.end();
