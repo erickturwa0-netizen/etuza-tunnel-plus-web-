@@ -508,3 +508,44 @@ button, .primary-btn, .secondary-btn, .danger-btn {
   .nav-item { justify-content:center; padding:9px 3px; gap:4px; flex-direction:column; font-size:8px; text-align:center; }
   .nav-count { display:none; }
 }
+
+
+/* Fix Android/Brave dashboard background corruption.
+   Keep the dashboard on a single opaque paint layer and remove decorative
+   pseudo-elements that can produce tiled/noisy GPU artifacts on mobile. */
+@media screen and (max-width: 900px) {
+  html, body, #root {
+    background: #08111f !important;
+    background-image: none !important;
+  }
+  .app-shell,
+  .main-area,
+  .page-content {
+    position: relative;
+    isolation: isolate;
+    background: #08111f !important;
+    background-image: none !important;
+  }
+  .app-shell::before,
+  .app-shell::after,
+  .main-area::before,
+  .main-area::after,
+  .page-content::before,
+  .page-content::after {
+    content: none !important;
+    display: none !important;
+    background: none !important;
+  }
+  .topbar,
+  .sidebar,
+  .panel,
+  .stat-card,
+  .profile-card,
+  .profile-summary > div,
+  .session-summary > div,
+  .quick-panel {
+    background-image: none !important;
+    -webkit-transform: translateZ(0);
+    transform: translateZ(0);
+  }
+}
