@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import HubAdmin from "./HubAdmin";
 
-type View = "overview" | "servers" | "sessions" | "access";
+type View = "overview" | "servers" | "sessions" | "access" | "hub";
 type Profile = {
   id: string;
   name: string;
@@ -114,6 +115,7 @@ function Icon({ name }: { name: string }) {
     arrow: "M5 12h14 M13 6l6 6-6 6",
     lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
     network: "M12 3v5 M5 21h14 M12 8 5 13v8 M12 8l7 5v8 M9 13h6",
+    film: "M4 4h16v16H4z M4 9h16 M4 15h16 M9 4v5 M15 4v5 M9 15v5 M15 15v5",
   };
   return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] || paths.grid} /></svg>;
 }
@@ -527,6 +529,7 @@ export default function App() {
           <button className={view === "servers" ? "nav-item active" : "nav-item"} onClick={() => setView("servers")}><Icon name="server" /> Server profiles <span className="nav-count">{profiles.length}</span></button>
           <button className={view === "sessions" ? "nav-item active" : "nav-item"} onClick={() => setView("sessions")}><Icon name="device" /> Connected devices <span className="nav-count">{activeSessions.length}</span></button>
           <button className={view === "access" ? "nav-item active" : "nav-item"} onClick={() => setView("access")}><Icon name="lock" /> Access control</button>
+          <button className={view === "hub" ? "nav-item active" : "nav-item"} onClick={() => setView("hub")}><Icon name="film" /> ETUZA HUB</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="secure-box"><div className="secure-icon"><Icon name="shield" /></div><div><b>Protected access</b><span>Admin session active</span></div><i /></div>
@@ -537,7 +540,7 @@ export default function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : "Access control"}</div>
+          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : "ETUZA HUB"}</div>
           <div className="top-actions">
             <button className="icon-btn" onClick={() => void loadData()} title="Refresh data" disabled={loadingData}><Icon name="refresh" /></button>
             <div className="user-chip"><div className="avatar">EA</div><div><b>ETUZA ADMIN</b><span>{user.email}</span></div><i className="online-dot" /></div>
@@ -639,6 +642,7 @@ export default function App() {
               <section className="panel"><div className="panel-head"><div><h2>Device activity</h2><p>Orodha ya sessions 50 za mwisho</p></div></div><SessionTable sessions={sessions} profiles={profiles} /></section>
             </>
           )}
+          {view === "hub" && <HubAdmin userId={user.id} />}
         </div>
       </main>
 
