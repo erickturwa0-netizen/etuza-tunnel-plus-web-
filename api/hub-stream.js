@@ -151,27 +151,43 @@ export default async function handler(req, res) {
 
     if (req.method === "HEAD") return res.end();
 
-    let position = 0;
+    // Ask Telegram for the requested byte offset directly. This avoids the
+    // previous full-download-from-zero behavior when Android seeks or retries
+    // a Range request. teleproto's limit is measured in bytes (rounded to
+    // Telegram's chunk boundary), so trim the final chunk to the HTTP range.
+    const requestSize = 512 * 1024;
+    const downloadParams = {
+      offset: rangeStart,
+      requestSize,
+      ...(size > 0 ? { limit: responseLength } : {}),
+    };
+    let position = rangeStart;
     let remaining = size > 0 ? responseLength : Infinity;
-    for await (const chunk of client.iterDownload(telegramMedia)) {
+    for await (const chunk of client.iterDownload(telegramMedia, downloadParams)) {
       if (res.destroyed || remaining <= 0) break;
       const buffer = Buffer.from(chunk);
-      const chunkStart = position;
-      const chunkEnd = position + buffer.length;
-      position = chunkEnd;
-      if (chunkEnd <= rangeStart) continue;
-      if (size > 0 && chunkStart > rangeEnd) break;
-      const from = Math.max(0, rangeStart - chunkStart);
-      const to = size > 0 ? Math.min(buffer.length, rangeEnd - chunkStart + 1) : buffer.length;
-      if (to <= from) continue;
-      const output = buffer.subarray(from, to);
+      if (!buffer.length) continue;
+      const allowed = size > 0 ? Math.min(buffer.length, remaining) : buffer.length;
+      const output = buffer.subarray(0, allowed);
+      position += output.length;
       remaining -= output.length;
       if (!res.write(output)) {
         await new Promise(resolve => res.once("drain", resolve));
       }
     }
     if (size > 0 && remaining > 0 && !res.destroyed) {
-      console.warn("[hub-stream] Telegram stream ended before expected range", { remaining, size, rangeStart, rangeEnd });
+      console.error("[hub-stream] Telegram range incomplete", {
+        expectedBytes: responseLength,
+        sentBytes: responseLength - remaining,
+        remaining,
+        size,
+        rangeStart,
+        rangeEnd,
+      });
+      // Do not silently finish a response whose Content-Length promised more
+      // bytes; force the player to retry instead of decoding a truncated file.
+      res.destroy(new Error("Telegram stream ended before the requested range was complete"));
+      return;
     }
     if (!res.destroyed) res.end();
   } catch (error) {
