@@ -45,6 +45,8 @@ function parseTelegramPost(value) {
   const segments = url.pathname.split("/").filter(Boolean).map(s => {
     try { return decodeURIComponent(s); } catch { return s; }
   });
+  // The /c/<id>/<message> form is a private-channel link, not a public embed.
+  if (segments[0] === "c") return null;
   if (segments.length < 2 || !/^\d+$/.test(segments[segments.length - 1])) return null;
   const channel = segments[segments.length - 2];
   if (!/^[a-zA-Z0-9_]+$/.test(channel)) return null;
