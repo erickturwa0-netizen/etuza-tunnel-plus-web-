@@ -107,24 +107,71 @@ export default async function handler(req, res) {
       return fail(res, 415, "Telegram post haina video, picha au faili linaloweza kutiririshwa.");
     }
     const size = Number(document?.size || 0);
-    const detectedMime = String(document?.mimeType || mime || "application/octet-stream").toLowerCase();
-    res.statusCode = 200;
+    const rawMime = String(document?.mimeType || mime || "application/octet-stream").toLowerCase();
+    const detectedMime = isMovie && !rawMime.startsWith("video/") ? "video/mp4" : rawMime;
+    const rangeHeader = String(req.headers.range || "");
+    let rangeStart = 0;
+    let rangeEnd = size > 0 ? size - 1 : -1;
+    let partial = false;
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match || size <= 0 || (!match[1] && !match[2])) {
+        res.setHeader("Content-Range", size > 0 ? "bytes */" + size : "bytes */*");
+        return fail(res, 416, "Video range haikubaliki.");
+      }
+      if (!match[1]) {
+        const suffix = Number(match[2]);
+        if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+          res.setHeader("Content-Range", "bytes */" + size);
+          return fail(res, 416, "Video range si sahihi.");
+        }
+        rangeStart = Math.max(0, size - suffix);
+      } else {
+        rangeStart = Number(match[1]);
+        if (match[2]) rangeEnd = Math.min(size - 1, Number(match[2]));
+      }
+      if (!Number.isSafeInteger(rangeStart) || !Number.isSafeInteger(rangeEnd) ||
+          rangeStart < 0 || rangeStart >= size || rangeEnd < rangeStart) {
+        res.setHeader("Content-Range", "bytes */" + size);
+        return fail(res, 416, "Video range haipo.");
+      }
+      partial = true;
+    }
+    const responseLength = size > 0 ? rangeEnd - rangeStart + 1 : 0;
+    res.statusCode = partial ? 206 : 200;
     res.setHeader("Content-Type", detectedMime);
     res.setHeader("Cache-Control", "no-store, private");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Accept-Ranges", "none");
-    if (size > 0) res.setHeader("Content-Length", String(size));
+    res.setHeader("Accept-Ranges", size > 0 ? "bytes" : "none");
+    if (size > 0) res.setHeader("Content-Length", String(responseLength));
+    if (partial) res.setHeader("Content-Range", "bytes " + rangeStart + "-" + rangeEnd + "/" + size);
     const fileName = String(content.file_name || (isMovie ? "etuza-video.mp4" : isImage ? "etuza-image" : "etuza-download"))
       .replace(/[\\r\\n"]/g, "_").slice(0, 150);
     res.setHeader("Content-Disposition", (isFile ? "attachment" : "inline") + '; filename="' + fileName + '"');
 
     if (req.method === "HEAD") return res.end();
 
+    let position = 0;
+    let remaining = size > 0 ? responseLength : Infinity;
     for await (const chunk of client.iterDownload(telegramMedia)) {
-      if (res.destroyed) break;
-      if (!res.write(Buffer.from(chunk))) {
+      if (res.destroyed || remaining <= 0) break;
+      const buffer = Buffer.from(chunk);
+      const chunkStart = position;
+      const chunkEnd = position + buffer.length;
+      position = chunkEnd;
+      if (chunkEnd <= rangeStart) continue;
+      if (size > 0 && chunkStart > rangeEnd) break;
+      const from = Math.max(0, rangeStart - chunkStart);
+      const to = size > 0 ? Math.min(buffer.length, rangeEnd - chunkStart + 1) : buffer.length;
+      if (to <= from) continue;
+      const output = buffer.subarray(from, to);
+      remaining -= output.length;
+      if (!res.write(output)) {
         await new Promise(resolve => res.once("drain", resolve));
       }
+    }
+    if (size > 0 && remaining > 0 && !res.destroyed) {
+      console.warn("[hub-stream] Telegram stream ended before expected range", { remaining, size, rangeStart, rangeEnd });
     }
     if (!res.destroyed) res.end();
   } catch (error) {
