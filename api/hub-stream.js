@@ -98,8 +98,11 @@ export default async function handler(req, res) {
     const isImage = content.content_type === "image";
     if (!isFile && !isMovie && !isImage) return fail(res, 415, "Aina hii ya media haitumiki.");
 
-    const document = message.media.document;
-    const size = Number(document?.size || 0);
+    // GramJS/teleproto iterDownload expects the underlying Telegram file
+    // (Document or Photo), not the enclosing Message object.
+    const telegramFile = message.media.document || message.media.photo;
+    if (!telegramFile) return fail(res, 415, "Telegram post haina media inayoweza kutiririshwa.");
+    const size = Number(telegramFile.size || 0);
     res.statusCode = 200;
     res.setHeader("Content-Type", mime);
     res.setHeader("Cache-Control", "no-store, private");
@@ -112,7 +115,7 @@ export default async function handler(req, res) {
 
     if (req.method === "HEAD") return res.end();
 
-    for await (const chunk of client.iterDownload(message)) {
+    for await (const chunk of client.iterDownload(telegramFile)) {
       if (res.destroyed) break;
       if (!res.write(Buffer.from(chunk))) {
         await new Promise(resolve => res.once("drain", resolve));
