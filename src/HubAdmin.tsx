@@ -7,12 +7,13 @@ type HubContent = {
   id: string;
   title: string;
   description: string;
-  content_type: "movie" | "file";
+  content_type: "movie" | "file" | "image";
   cover_url: string | null;
   media_url: string | null;
   download_url: string | null;
   media_path: string | null;
   file_name: string | null;
+  telegram_source_url: string | null;
   is_published: boolean;
   created_at: string;
 };
@@ -72,7 +73,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [contentType, setContentType] = useState<"movie" | "file">("movie");
+  const [contentType, setContentType] = useState<"movie" | "file" | "image">("movie");
   const [mediaUrl, setMediaUrl] = useState("");
   const [downloadUrl, setDownloadUrl] = useState("");
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -90,6 +91,9 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramPhone, setTelegramPhone] = useState("");
   const [telegramCode, setTelegramCode] = useState("");
   const [telegramPassword, setTelegramPassword] = useState("");
+  const [telegramPostUrl, setTelegramPostUrl] = useState("");
+  const [telegramPostTitle, setTelegramPostTitle] = useState("");
+  const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState("");
   const [telegramNotice, setTelegramNotice] = useState("");
@@ -98,7 +102,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     if (!supabase) return;
     setLoading(true);
     const [contentResult, codeResult, deviceResult] = await Promise.all([
-      supabase.from("hub_content").select("id,title,description,content_type,cover_url,media_url,download_url,media_path,file_name,is_published,created_at").order("created_at", { ascending: false }),
+      supabase.from("hub_content").select("id,title,description,content_type,cover_url,media_url,download_url,media_path,file_name,telegram_source_url,is_published,created_at").order("created_at", { ascending: false }),
       supabase.from("hub_access_codes").select("id,duration_seconds,device_limit,redeem_by,revoked_at,created_at").order("created_at", { ascending: false }).limit(100),
       supabase.from("hub_device_access").select("id,access_code_id,device_id,device_label,activated_at,expires_at,last_seen_at,revoked_at").order("last_seen_at", { ascending: false }).limit(200),
     ]);
@@ -112,11 +116,11 @@ export default function HubAdmin({ userId }: { userId: string }) {
   }, []);
 
 
-  async function telegramRequest(payload?: Record<string, unknown>) {
+  async function telegramRequest(payload?: Record<string, unknown>, endpoint = "/api/telegram-auth") {
     if (!supabase) throw new Error("Supabase haijasanidiwa.");
     const { data, error: sessionError } = await supabase.auth.getSession();
     if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
-    const response = await fetch("/api/telegram-auth", {
+    const response = await fetch(endpoint, {
       method: payload ? "POST" : "GET",
       headers: {
         Authorization: "Bearer " + data.session.access_token,
@@ -219,6 +223,25 @@ export default function HubAdmin({ userId }: { userId: string }) {
     } catch (e) {
       setTelegramError(e instanceof Error ? e.message : "Imeshindikana kutoa Telegram session.");
     } finally { setTelegramBusy(false); }
+  }
+
+  async function importTelegramPost(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTelegramImportBusy(true); setError(""); setNotice("");
+    try {
+      const result = await telegramRequest({
+        link: telegramPostUrl.trim(),
+        title: telegramPostTitle.trim(),
+      }, "/api/telegram-import");
+      setTelegramPostUrl(""); setTelegramPostTitle("");
+      const typeLabel = result.type === "movie" ? "video" : result.type === "image" ? "picha" : "file";
+      setNotice("Telegram post imeingizwa: " + result.title + " (" + typeLabel + "). Inaonekana kwenye catalog ya ETUZA HUB.");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Imeshindikana kuingiza Telegram post.");
+    } finally {
+      setTelegramImportBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -418,11 +441,35 @@ export default function HubAdmin({ userId }: { userId: string }) {
         )}
       </section>
 
+      <section className="hub-panel hub-telegram-import-panel">
+        <div className="hub-section-title">
+          <div><h2>Import Telegram post</h2><p>Bandika link ya post yenye video, picha au document. ETUZA HUB itachukua media na kuihifadhi kwenye private Storage.</p></div>
+        </div>
+        {telegramState.status === "connected" ? (
+          <form className="hub-form" onSubmit={importTelegramPost}>
+            <label className="wide">Telegram post link
+              <input type="url" value={telegramPostUrl} onChange={e => setTelegramPostUrl(e.target.value)} placeholder="https://t.me/channel/123" required />
+            </label>
+            <label className="wide">Jina la maudhui (hiari)
+              <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
+            </label>
+            <div className="hub-form-actions">
+              <button className="hub-button primary" type="submit" disabled={telegramImportBusy || !telegramPostUrl.trim()}>
+                {telegramImportBusy ? "Inaingiza post..." : "＋ Import Telegram post"}
+              </button>
+              <small>Inaruhusiwa hadi 45 MB kwa post kwa sasa. Akaunti ya Telegram lazima iwe na ruhusa ya kuona channel/post hiyo.</small>
+            </div>
+          </form>
+        ) : (
+          <div className="hub-empty">Unganisha Telegram kwenye paneli iliyo juu kabla ya ku-import post.</div>
+        )}
+      </section>
+
       <section className="hub-panel">
         <div className="hub-section-title"><div><h2>Ongeza movie au file</h2><p>Unaweza kupakia file au kutumia link ya Telegram/external host.</p></div></div>
         <form className="hub-form" onSubmit={addContent}>
           <label>Jina la maudhui<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mfano: Movie title au App name" required /></label>
-          <label>Aina<select value={contentType} onChange={e => setContentType(e.target.value as "movie" | "file")}><option value="movie">Movie / Video</option><option value="file">File (APK, ZIP, RAR, PDF, EXE...)</option></select></label>
+          <label>Aina<select value={contentType} onChange={e => setContentType(e.target.value as "movie" | "file" | "image")}><option value="movie">Movie / Video</option><option value="image">Picha</option><option value="file">File (APK, ZIP, RAR, PDF, EXE...)</option></select></label>
           <label className="wide">Maelezo<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Maelezo mafupi ya maudhui..." rows={3} /></label>
           <label>Cover image<input id="hub-cover-file" type="file" accept="image/*" onChange={e => setCoverFile(e.target.files?.[0] || null)} /></label>
           <label>Upload movie/file<input id="hub-media-file" type="file" onChange={e => setMediaFile(e.target.files?.[0] || null)} /><small>Faili kubwa zinaweza kuwa na kikomo kulingana na mpango wa Storage. Kwa kubwa tumia link ya host.</small></label>
@@ -437,7 +484,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna movie au file. Ongeza maudhui hapo juu.</div> : <div className="hub-content-grid">
           {items.map(item => <article className="hub-content-card" key={item.id}>
             {item.cover_url ? <img src={item.cover_url} alt="" /> : <div className="hub-cover-placeholder">ETUZA HUB</div>}
-            <div className="hub-card-body"><span className="hub-type">{item.content_type === "movie" ? "MOVIE / VIDEO" : "FILE"}</span><h3>{item.title}</h3><p>{item.description || "Hakuna maelezo."}</p><small>{item.media_path ? item.file_name || "Uploaded media" : item.media_url ? "External / Telegram link" : "No media link"}</small>
+            <div className="hub-card-body"><span className="hub-type">{item.content_type === "movie" ? "MOVIE / VIDEO" : item.content_type === "image" ? "IMAGE" : "FILE"}</span><h3>{item.title}</h3><p>{item.description || "Hakuna maelezo."}</p><small>{item.telegram_source_url ? "Telegram import" : item.media_path ? item.file_name || "Uploaded media" : item.media_url ? "External / Telegram link" : "No media link"}</small>
               <div className="hub-card-actions"><button className="hub-button secondary" onClick={() => void togglePublished(item)}>{item.is_published ? "Ficha" : "Chapisha"}</button><button className="hub-button danger" onClick={() => void deleteContent(item)} disabled={saving}>Futa</button></div>
             </div>
           </article>)}
