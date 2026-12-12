@@ -12,8 +12,6 @@ type HubContent = {
   sub_category?: string | null;
   is_trending?: boolean;
   hero_banner_text?: string | null;
-  tmdb_id?: number | null;
-  tmdb_media_type?: string | null;
   cover_url: string | null;
   media_url: string | null;
   download_url: string | null;
@@ -90,9 +88,9 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [subCategory, setSubCategory] = useState("tanzania_movie");
   const [isTrending, setIsTrending] = useState(false);
   const [heroBannerText, setHeroBannerText] = useState("");
-  const [tmdbResults, setTmdbResults] = useState<Array<{id:string|number;mediaType:string;title:string;overview:string;releaseDate:string;posterUrl:string;source:string}>>([]);
-  const [selectedTmdb, setSelectedTmdb] = useState<{id:string|number;mediaType:string;title:string;posterUrl:string;overview:string;source:string} | null>(null);
-  const [tmdbBusy, setTmdbBusy] = useState(false);
+  const [coverResults, setTmdbResults] = useState<Array<{id:string|number;mediaType:string;title:string;overview:string;releaseDate:string;posterUrl:string;source:string}>>([]);
+  const [selectedCover, setSelectedTmdb] = useState<{id:string|number;mediaType:string;title:string;posterUrl:string;overview:string;source:string} | null>(null);
+  const [coverSearchBusy, setTmdbBusy] = useState(false);
   const [mediaUrl, setMediaUrl] = useState("");
   const [downloadUrl, setDownloadUrl] = useState("");
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -337,7 +335,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
 
-  async function searchTmdbCovers() {
+  async function searchCovers() {
     const query = title.trim();
     if (query.length < 2) { setError("Andika jina la movie au tamthilia kwanza."); return; }
     if (!supabase) return;
@@ -345,13 +343,13 @@ export default function HubAdmin({ userId }: { userId: string }) {
     try {
       const { data, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      const response = await fetch("/api/tmdb-search?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(contentCategory), {
+      const response = await fetch("/api/cover-search?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(contentCategory), {
         headers: { Authorization: "Bearer " + data.session.access_token },
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Cover search haikufanikiwa.");
       setTmdbResults(result.results || []);
-      if (!result.results?.length) setNotice("Hakuna cover iliyopatikana kwenye TMDB, iTunes, Wikipedia, Cinemeta, TVmaze au Jikan. Unaweza kupakia cover mwenyewe.");
+      if (!result.results?.length) setNotice("Hakuna cover iliyopatikana kwenye iTunes, Wikipedia, Cinemeta, TVmaze au Jikan. Unaweza kupakia cover mwenyewe.");
       else setNotice("Cover zimepatikana kutoka: " + [...new Set((result.results || []).map((item: {source:string}) => item.source))].join(", "));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Imeshindikana kutafuta cover.");
@@ -364,7 +362,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     if (!title.trim()) { setError("Weka jina la maudhui."); return; }
     if (!mediaFile && !mediaUrl.trim()) { setError("Pakia file au weka link ya Telegram/stream."); return; }
     setSaving(true); setError(""); setNotice("");
-    let coverUrl: string | null = selectedTmdb?.posterUrl || null;
+    let coverUrl: string | null = selectedCover?.posterUrl || null;
     let mediaPath: string | null = null;
     try {
       if (coverFile) {
@@ -387,8 +385,6 @@ export default function HubAdmin({ userId }: { userId: string }) {
         sub_category: ["movie","game"].includes(contentCategory) ? subCategory : null,
         is_trending: isTrending,
         hero_banner_text: heroBannerText.trim() || null,
-        tmdb_id: selectedTmdb?.source === "TMDB" && typeof selectedTmdb.id === "number" ? selectedTmdb.id : null,
-        tmdb_media_type: selectedTmdb?.mediaType || null,
         cover_url: coverUrl,
         media_url: mediaUrl.trim() || null,
         download_url: downloadUrl.trim() || null,
@@ -644,9 +640,9 @@ export default function HubAdmin({ userId }: { userId: string }) {
           <label className="wide">Maandishi ya banner (hiari)<input value={heroBannerText} onChange={e => setHeroBannerText(e.target.value)} maxLength={100} placeholder="Mfano: Filamu mpya za wiki hii" /></label>
           <label className="wide" style={{ display: "flex", alignItems: "center", gap: 10 }}><input type="checkbox" checked={isTrending} onChange={e => setIsTrending(e.target.checked)} /> Weka kwenye Trending</label>
           <label className="wide">Maelezo<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Maelezo mafupi ya maudhui..." rows={3} /></label>
-          <label className="wide">Tafuta cover kwa jina (TMDB + APIs za bure)<div style={{ display: "flex", gap: 8 }}><button className="hub-button secondary" type="button" onClick={() => void searchTmdbCovers()} disabled={tmdbBusy || title.trim().length < 2}>{tmdbBusy ? "Inatafuta..." : "Tafuta cover"}</button><small>TMDB ikikosa matokeo au haijawekwa, mfumo hutumia iTunes, Wikipedia, Cinemeta, TVmaze na Jikan bila API key.</small></div></label>
-          {tmdbResults.length > 0 && <div className="hub-content-grid wide">{tmdbResults.map(result => <button type="button" key={String(result.id) + result.mediaType + result.source} className="hub-content-card" onClick={() => { setSelectedTmdb(result); setCoverFile(null); setNotice("Cover imechaguliwa: " + result.title + " · " + result.source); }} style={{ border: selectedTmdb?.id === result.id && selectedTmdb?.source === result.source ? "2px solid #16c784" : undefined, textAlign: "left" }}><img src={result.posterUrl} alt="" /><div className="hub-card-body"><strong>{result.title}</strong><small>{result.mediaType === "tv" ? "TV Series" : result.mediaType === "anime" ? "Anime" : "Movie"} · {result.source} · {result.releaseDate}</small></div></button>)}</div>}
-          {selectedTmdb && <p className="hub-telegram-hint">Cover iliyochaguliwa: {selectedTmdb.title}. Unaweza bado kupakia cover yako mwenyewe.</p>}
+          <label className="wide">Tafuta cover kwa jina (APIs za bure)<div style={{ display: "flex", gap: 8 }}><button className="hub-button secondary" type="button" onClick={() => void searchCovers()} disabled={coverSearchBusy || title.trim().length < 2}>{coverSearchBusy ? "Inatafuta..." : "Tafuta cover"}</button><small>Mfumo hutafuta cover kupitia iTunes, Wikipedia, Cinemeta, TVmaze na Jikan bila API key.</small></div></label>
+          {coverResults.length > 0 && <div className="hub-content-grid wide">{coverResults.map(result => <button type="button" key={String(result.id) + result.mediaType + result.source} className="hub-content-card" onClick={() => { setSelectedTmdb(result); setCoverFile(null); setNotice("Cover imechaguliwa: " + result.title + " · " + result.source); }} style={{ border: selectedCover?.id === result.id && selectedCover?.source === result.source ? "2px solid #16c784" : undefined, textAlign: "left" }}><img src={result.posterUrl} alt="" /><div className="hub-card-body"><strong>{result.title}</strong><small>{result.mediaType === "tv" ? "TV Series" : result.mediaType === "anime" ? "Anime" : "Movie"} · {result.source} · {result.releaseDate}</small></div></button>)}</div>}
+          {selectedCover && <p className="hub-telegram-hint">Cover iliyochaguliwa: {selectedCover.title}. Unaweza bado kupakia cover yako mwenyewe.</p>}
           <label>Cover image (hiari)<input id="hub-cover-file" type="file" accept="image/*" onChange={e => { setCoverFile(e.target.files?.[0] || null); if (e.target.files?.[0]) setSelectedTmdb(null); }} /></label>
           <label>Upload movie/file<input id="hub-media-file" type="file" onChange={e => setMediaFile(e.target.files?.[0] || null)} /><small>Faili kubwa zinaweza kuwa na kikomo kulingana na mpango wa Storage. Kwa kubwa tumia link ya host.</small></label>
           <label className="wide">Telegram / external media URL<input type="url" value={mediaUrl} onChange={e => setMediaUrl(e.target.value)} placeholder="https://host.example/video.mp4" /></label>
