@@ -159,6 +159,27 @@ export default async function handler(req, res) {
       return respondFail(404, "Media haipatikani.");
     }
 
+    stage = "access_code_policy_lookup";
+    const { data: accessSettings, error: accessSettingsError } = await admin.from("hub_app_settings")
+      .select("require_access_code").eq("id", "global").maybeSingle();
+    if (accessSettingsError || !accessSettings) {
+      return respondFail(503, "Mipangilio ya access haipatikani kwa sasa.");
+    }
+    if (accessSettings.require_access_code !== false) {
+      const { data: activeAccess, error: accessError } = await admin.from("hub_device_access")
+        .select("access_code_id")
+        .eq("device_id", deviceId)
+        .is("revoked_at", null)
+        .gt("expires_at", new Date().toISOString());
+      if (accessError) return respondFail(503, "Imeshindikana kuthibitisha access ya kifaa.");
+      const codeIds = (activeAccess || []).map(row => row.access_code_id).filter(Boolean);
+      if (!codeIds.length) return respondFail(403, "Access code inahitajika. Weka code kwenye app.");
+      const { data: validCodes, error: validCodesError } = await admin.from("hub_access_codes")
+        .select("id").in("id", codeIds).is("revoked_at", null);
+      if (validCodesError) return respondFail(503, "Imeshindikana kuthibitisha access code.");
+      if (!validCodes?.length) return respondFail(403, "Access code imeisha au imefutwa. Weka code mpya.");
+    }
+
     stage = "telegram_settings_lookup";
     const { data: settings, error: settingsError } = await admin.from("hub_telegram_settings")
       .select("api_id_enc,api_hash_enc,session_enc,status,proxy_enabled,proxy_host,proxy_port,proxy_secret_enc").eq("id", 1).maybeSingle();
