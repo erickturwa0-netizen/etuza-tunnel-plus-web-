@@ -54,12 +54,12 @@ Deno.serve(async (req: Request) => {
 
   if (req.method === "GET" && path.endsWith("/catalog")) {
     const { data, error } = await admin.from("hub_content")
-      .select("id,title,description,content_type,cover_url,mime_type,file_name,telegram_source_url,created_at")
+      .select("id,title,description,content_type,content_category,sub_category,is_trending,hero_banner_text,hero_banner_order,tmdb_id,tmdb_media_type,cover_url,mime_type,file_name,telegram_source_url,created_at")
       .eq("is_published", true).order("created_at", { ascending: false });
     if (error) return reply(503, { error: "Catalog is temporarily unavailable" });
     return reply(200, { items: (data || []).map(item => ({
       id: item.id, title: item.title, description: item.description,
-      type: item.content_type, coverUrl: item.cover_url, mimeType: item.mime_type, fileName: item.file_name, telegramPostUrl: item.telegram_source_url,
+      type: item.content_type, category: item.content_category || item.content_type, subCategory: item.sub_category || null, isTrending: Boolean(item.is_trending), heroBannerText: item.hero_banner_text || "", heroBannerOrder: item.hero_banner_order ?? null, tmdbId: item.tmdb_id ?? null, tmdbMediaType: item.tmdb_media_type || null, coverUrl: item.cover_url, mimeType: item.mime_type, fileName: item.file_name, telegramPostUrl: item.telegram_source_url,
     })) });
   }
 
