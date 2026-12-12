@@ -137,31 +137,8 @@ export default async function handler(req, res) {
     if (!seen.has(key)) { seen.add(key); results.push(item); }
   };
 
-  // TMDB remains the first-choice provider when its server key is configured.
-  const tmdbKey = process.env.TMDB_API_KEY;
-  if (tmdbKey) {
-    try {
-      const url = new URL("https://api.themoviedb.org/3/search/multi");
-      url.searchParams.set("api_key", tmdbKey);
-      url.searchParams.set("query", query);
-      url.searchParams.set("include_adult", "false");
-      url.searchParams.set("language", "en-US");
-      url.searchParams.set("page", "1");
-      const payload = await getJson(url);
-      for (const item of (payload.results || [])
-        .filter(item => (item.media_type === "movie" || item.media_type === "tv") && item.poster_path)
-        .slice(0, 8)) {
-        add(normalized("TMDB", item.id, item.media_type, item.title || item.name || query,
-          "https://image.tmdb.org/t/p/w500" + item.poster_path,
-          item.release_date || item.first_air_date || "", item.overview || ""));
-      }
-    } catch { /* Public no-key sources below are the fallback. */ }
-  }
-
-  if (!results.length) {
-    for (const item of await fallbackCovers(query, category)) add(item);
-  }
+  for (const item of await fallbackCovers(query, category)) add(item);
 
   res.setHeader("Cache-Control", "private, max-age=60");
-  return res.status(200).json({ results, providers: ["TMDB", "iTunes", "Wikipedia", "Cinemeta", "TVmaze", "Jikan"] });
+  return res.status(200).json({ results, providers: ["iTunes", "Wikipedia", "Cinemeta", "TVmaze", "Jikan"] });
 }
