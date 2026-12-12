@@ -178,7 +178,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return reply(200, {
-      valid: true, deviceToken: returnedToken, remainingText: requireAccessCode ? remainingText(expiresAt) : "Access code imezimwa", expiresAt,
+      valid: true, deviceToken: returnedToken, remainingText: requireAccessCode ? remainingText(expiresAt) : "", expiresAt,
       streamUrl: content.content_type === "movie"
         ? (telegramMediaUrl || content.media_url || signedUrl)
         : null,
