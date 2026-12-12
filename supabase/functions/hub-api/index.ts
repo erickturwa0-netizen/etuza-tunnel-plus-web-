@@ -79,9 +79,19 @@ Deno.serve(async (req: Request) => {
       .eq("id", contentId).eq("is_published", true).maybeSingle();
     if (contentError || !content) return reply(404, { valid: false, message: "Maudhui haya hayapatikani." });
 
+    const { data: appSettings, error: appSettingsError } = await admin.from("hub_app_settings")
+      .select("require_access_code").eq("id", "global").maybeSingle();
+    if (appSettingsError || !appSettings) {
+      return reply(503, { valid: false, message: "Mipangilio ya access haipatikani kwa sasa." });
+    }
+    const requireAccessCode = appSettings.require_access_code !== false;
+
     let expiresAt = "";
     let returnedToken = deviceToken;
-    if (deviceToken.length >= 32 && deviceToken.length <= 128) {
+    if (!requireAccessCode) {
+      expiresAt = new Date(Date.now() + 365 * 86400 * 1000).toISOString();
+      returnedToken = deviceToken.length >= 32 && deviceToken.length <= 128 ? deviceToken : newDeviceToken();
+    } else if (deviceToken.length >= 32 && deviceToken.length <= 128) {
       const tokenHash = await sha256(deviceToken);
       const { data: access, error } = await admin.from("hub_device_access")
         .select("id,access_code_id,expires_at,revoked_at")
@@ -100,7 +110,7 @@ Deno.serve(async (req: Request) => {
       if (touchError) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
     } else {
       if (code.length < 8 || code.length > 80) {
-        return reply(400, { valid: false, message: "Weka access code." });
+        return reply(403, { valid: false, needsCode: true, message: code.length === 0 ? "Weka access code ili kuendelea." : "Access code haijakamilika. Angalia code yako." });
       }
       const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
       const { count: attempts } = await admin.from("hub_access_attempts")
@@ -168,7 +178,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return reply(200, {
-      valid: true, deviceToken: returnedToken, remainingText: remainingText(expiresAt), expiresAt,
+      valid: true, deviceToken: returnedToken, remainingText: requireAccessCode ? remainingText(expiresAt) : "", expiresAt,
       streamUrl: content.content_type === "movie"
         ? (telegramMediaUrl || content.media_url || signedUrl)
         : null,

@@ -71,6 +71,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [items, setItems] = useState<HubContent[]>([]);
   const [codes, setCodes] = useState<HubCode[]>([]);
   const [devices, setDevices] = useState<HubDevice[]>([]);
+  const [requireAccessCode, setRequireAccessCode] = useState(true);
+  const [accessCodeSettingBusy, setAccessCodeSettingBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -112,17 +114,19 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const refresh = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
-    const [contentResult, codeResult, deviceResult] = await Promise.all([
+    const [contentResult, codeResult, deviceResult, settingsResult] = await Promise.all([
       supabase.from("hub_content").select("id,title,description,content_type,cover_url,media_url,download_url,media_path,file_name,telegram_source_url,is_published,created_at").order("created_at", { ascending: false }),
       supabase.from("hub_access_codes").select("id,duration_seconds,device_limit,redeem_by,revoked_at,created_at").order("created_at", { ascending: false }).limit(100),
       supabase.from("hub_device_access").select("id,access_code_id,device_id,device_label,activated_at,expires_at,last_seen_at,revoked_at").order("last_seen_at", { ascending: false }).limit(200),
+      supabase.from("hub_app_settings").select("require_access_code").eq("id", "global").single(),
     ]);
-    const firstError = contentResult.error || codeResult.error || deviceResult.error;
+    const firstError = contentResult.error || codeResult.error || deviceResult.error || settingsResult.error;
     if (firstError) setError("Imeshindikana kupakia data za HUB: " + firstError.message);
     else setError("");
     setItems((contentResult.data || []) as HubContent[]);
     setCodes((codeResult.data || []) as HubCode[]);
     setDevices((deviceResult.data || []) as HubDevice[]);
+    if (settingsResult.data) setRequireAccessCode(Boolean(settingsResult.data.require_access_code));
     setLoading(false);
   }, []);
 
@@ -385,6 +389,23 @@ export default function HubAdmin({ userId }: { userId: string }) {
     else { setNotice(item.is_published ? "Maudhui yamefichwa kwa watumiaji." : "Maudhui yamechapishwa."); await refresh(); }
   }
 
+  async function updateAccessCodeRequirement(enabled: boolean) {
+    if (!supabase) return;
+    setAccessCodeSettingBusy(true); setError(""); setNotice("");
+    try {
+      const { error: updateError } = await supabase.from("hub_app_settings")
+        .update({ require_access_code: enabled, updated_at: new Date().toISOString() })
+        .eq("id", "global");
+      if (updateError) throw updateError;
+      setRequireAccessCode(enabled);
+      setNotice(enabled
+        ? "Access Code imewashwa. Watumiaji watahitaji code kabla ya ku-stream au ku-download."
+        : "Access Code imezimwa. Watumiaji wataweza ku-stream na ku-download bila code.");
+    } catch (e) {
+      setError("Imeshindikana kubadilisha Access Code: " + (e instanceof Error ? e.message : "Database error"));
+    } finally { setAccessCodeSettingBusy(false); }
+  }
+
   async function createCode() {
     if (!supabase) return;
     const seconds = duration === "custom" ? Math.round(Number(customDays) * 86400) : Number(duration);
@@ -594,6 +615,19 @@ export default function HubAdmin({ userId }: { userId: string }) {
             </div>
           </article>)}
         </div>}
+      </section>
+
+      <section className="hub-panel">
+        <div className="hub-section-title">
+          <div><h2>Udhibiti wa Access Code</h2><p>Washa au zima ulazima wa code kwa watumiaji wote wa ETUZA HUB.</p></div>
+          <label className="hub-access-toggle" style={{ display: "flex", alignItems: "center", gap: 12, cursor: accessCodeSettingBusy ? "wait" : "pointer" }}>
+            <input type="checkbox" checked={requireAccessCode} disabled={accessCodeSettingBusy} onChange={e => void updateAccessCodeRequirement(e.target.checked)} />
+            <strong>{accessCodeSettingBusy ? "Inahifadhi..." : requireAccessCode ? "ON — Code inahitajika" : "OFF — Bila code"}</strong>
+          </label>
+        </div>
+        <p className="hub-telegram-hint">{requireAccessCode
+          ? "Access code inahitajika kabla ya mtumiaji kuanza stream au download. Codes ulizotengeneza zinaendelea kuhifadhiwa."
+          : "Access code haihitajiki kwa sasa. Watumiaji wote wanaweza ku-stream na ku-download bila kuingiza code; codes za zamani hazijafutwa."}</p>
       </section>
 
       <section className="hub-panel">
