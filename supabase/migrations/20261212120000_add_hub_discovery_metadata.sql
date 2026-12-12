@@ -23,6 +23,10 @@ alter table public.hub_content
     sub_category in ('tanzania_movie','other_movie','android_game','pc_game','other')
   );
 
+update public.hub_content
+set content_category = content_type
+where content_type in ('file','image');
+
 create index if not exists hub_content_discovery_idx
   on public.hub_content (is_published, content_category, sub_category, is_trending, created_at desc);
 
