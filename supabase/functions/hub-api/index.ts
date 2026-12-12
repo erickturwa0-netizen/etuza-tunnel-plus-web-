@@ -110,7 +110,7 @@ Deno.serve(async (req: Request) => {
       if (touchError) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
     } else {
       if (code.length < 8 || code.length > 80) {
-        return reply(400, { valid: false, message: "Weka access code." });
+        return reply(403, { valid: false, needsCode: true, message: code.length === 0 ? "Weka access code ili kuendelea." : "Access code haijakamilika. Angalia code yako." });
       }
       const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
       const { count: attempts } = await admin.from("hub_access_attempts")
