@@ -279,7 +279,7 @@ export default async function handler(req, res) {
     const coverWorkers = Array.from({ length: Math.min(3, videos.length) }, async () => {
       while (coverCursor < videos.length) {
         const index = coverCursor++;
-        try { videos[index].coverUrl = manualCoverUrl || (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || null; }
+        try { videos[index].coverUrl = (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || manualCoverUrl || null; }
         catch { videos[index].coverUrl = null; }
       }
     });
