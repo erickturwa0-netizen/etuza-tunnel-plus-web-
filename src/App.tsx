@@ -4,7 +4,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import HubAdmin from "./HubAdmin";
 import AiAdmin from "./AiAdmin";
-
+import Socks5ProxyAdmin from "./Socks5ProxyAdmin";
 type View = "overview" | "servers" | "sessions" | "access" | "hub" | "ai";
 type Profile = {
   id: string;
@@ -74,14 +74,12 @@ const blankForm: ProfileForm = {
   enabled: true,
   access_code_required: false,
 };
-
 function profileLogoUrl(profile: Profile): string | null {
   const hint = [profile.name, profile.host, profile.domain, profile.dns_resolver].filter(Boolean).join(" ");
   return /halotel|169\\.255\\.187\\.(57|58)/i.test(hint)
     ? "https://logos.hunter.io/halotel.co.tz"
     : null;
 }
-
 function bytesLabel(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -121,7 +119,6 @@ function Icon({ name }: { name: string }) {
   };
   return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] || paths.grid} /></svg>;
 }
-
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [view, setView] = useState<View>("overview");
@@ -145,7 +142,6 @@ export default function App() {
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ProfileForm>(blankForm);
   const [sshPassword, setSshPassword] = useState("");
-
   const activeSessions = useMemo(
     () => sessions.filter(isSessionOnline),
     [sessions]
@@ -154,7 +150,6 @@ export default function App() {
   const totalDown = useMemo(() => usage.reduce((sum, row) => sum + Number(row.bytes_down || 0), 0), [usage]);
   const totalTraffic = totalUp + totalDown;
   const selectedCodeServer = profiles.find((profile) => profile.id === selectedAccessServerId) || profiles[0];
-
   const loadData = useCallback(async () => {
     if (!supabase) return;
     setLoadingData(true);
@@ -178,7 +173,6 @@ export default function App() {
     setAccessCodes((accessCodesResult.data || []) as AccessCodeRow[]);
     setLoadingData(false);
   }, []);
-
   const handleSession = useCallback(async (session: Session) => {
     if (!supabase) return;
     setBooting(true);
@@ -196,7 +190,6 @@ export default function App() {
     await loadData();
     setBooting(false);
   }, [loadData]);
-
   useEffect(() => {
     if (!supabase) {
       setBooting(false);
@@ -225,7 +218,6 @@ export default function App() {
       data.subscription.unsubscribe();
     };
   }, [handleSession]);
-
   useEffect(() => {
     if (!user || !supabase) return;
     const refreshTimer = window.setInterval(() => {
@@ -233,7 +225,6 @@ export default function App() {
     }, 15000);
     return () => window.clearInterval(refreshTimer);
   }, [user, loadData]);
-
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
@@ -249,7 +240,6 @@ export default function App() {
     }
     setBusy(false);
   }
-
   async function signOut() {
     if (!supabase) return;
     setBusy(true);
@@ -257,7 +247,6 @@ export default function App() {
     setUser(null);
     setBusy(false);
   }
-
   function openNewProfile() {
     setEditing(null);
     setForm({ ...blankForm });
@@ -285,7 +274,6 @@ export default function App() {
     setSshPassword("");
     setFormOpen(true);
   }
-
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
@@ -365,7 +353,6 @@ export default function App() {
       : (editing ? "Profile imesasishwa." : "Profile mpya imehifadhiwa."));
     await loadData();
   }
-
   async function deleteProfile(profile: Profile) {
     if (!supabase || !window.confirm("Una uhakika unataka kufuta profile " + profile.name + "?")) return;
     const { error } = await supabase.from("server_profiles").delete().eq("id", profile.id);
@@ -375,7 +362,6 @@ export default function App() {
       await loadData();
     }
   }
-
   async function handleServerGateChange(profileId: string, enabled: boolean) {
     if (!supabase || !user) return;
     setAccessBusy(true);
@@ -395,7 +381,6 @@ export default function App() {
       ? "Gate imewashwa kwa server hii pekee. Kifaa kitaunganishwa kwa sekunde 25 kabla ya kuombwa code."
       : "Gate imezimwa kwa server hii pekee. Server nyingine hazijabadilika.");
   }
-
   async function createAccessCode() {
     if (!supabase || !user) return;
     if (!window.crypto?.subtle) {
@@ -435,7 +420,6 @@ export default function App() {
       setAccessBusy(false);
     }
   }
-
   async function copyGeneratedCode() {
     if (!generatedCode) return;
     try {
@@ -445,7 +429,6 @@ export default function App() {
       setErrorText("Browser haikuruhusu kunakili. Chagua code kwenye skrini na uinakili mwenyewe.");
     }
   }
-
   async function revokeAccessCode(codeId: string) {
     if (!supabase) return;
     const { error } = await supabase.from("vpn_access_codes")
@@ -457,7 +440,6 @@ export default function App() {
       await loadData();
     }
   }
-
   async function revokeDeviceAccess(codeId: string) {
     if (!supabase) return;
     const revokedAt = new Date().toISOString();
@@ -481,15 +463,12 @@ export default function App() {
     setNotice("Ruhusa ya kifaa " + data.device_id + " imeondolewa. App itakatwa kwenye ukaguzi unaofuata wa access policy.");
     await loadData();
   }
-
   if (!isSupabaseConfigured || !supabase) {
     return <main className="setup-screen"><div className="setup-card"><div className="brand-mark">E</div><p className="eyebrow">ETUZA TUNNEL PLUS</p><h1>Supabase haijaunganishwa</h1><p>Weka VITE_SUPABASE_URL na VITE_SUPABASE_ANON_KEY kwenye Vercel Environment Variables, kisha redeploy.</p></div></main>;
   }
-
   if (booting) {
     return <main className="loading-screen"><div className="brand-mark">E</div><div className="loader" /><p>Inaandaa dashboard salama…</p></main>;
   }
-
   if (!user) {
     return (
       <main className="login-screen">
@@ -520,7 +499,6 @@ export default function App() {
       </main>
     );
   }
-
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -540,7 +518,6 @@ export default function App() {
           <div className="side-version">ETUZA TUNNEL PLUS <span>ADMIN CONSOLE</span></div>
         </div>
       </aside>
-
       <main className="main-area">
         <header className="topbar">
           <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : view === "hub" ? "ETUZA HUB" : "ETUZA AI"}</div>
@@ -549,11 +526,9 @@ export default function App() {
             <div className="user-chip"><div className="avatar">EA</div><div><b>ETUZA ADMIN</b><span>{user.email}</span></div><i className="online-dot" /></div>
           </div>
         </header>
-
         <div className="page-content">
           {notice && <div className="alert success"><Icon name="check" />{notice}<button onClick={() => setNotice("")}><Icon name="close" /></button></div>}
           {errorText && <div className="alert error"><Icon name="shield" />{errorText}<button onClick={() => setErrorText("")}><Icon name="close" /></button></div>}
-
           {view === "overview" && (
             <>
               <div className="page-heading"><div><div className="eyebrow">NETWORK OVERVIEW</div><h1>Dashboard</h1><p>Muhtasari wa matumizi na hali ya connections zako.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> {loadingData ? "Refreshing…" : "Refresh data"}</button></div>
@@ -563,7 +538,6 @@ export default function App() {
                 <div className="stat-card"><div className="stat-top"><span>Server profiles</span><div className="stat-icon blue"><Icon name="server" /></div></div><strong>{profiles.length}</strong><small>{profiles.filter((p) => p.enabled).length} enabled profiles</small><div className="stat-foot"><span className="status-dot" /> Profile inventory</div></div>
                 <div className="stat-card"><div className="stat-top"><span>VPN sessions</span><div className="stat-icon purple"><Icon name="globe" /></div></div><strong>{sessions.length}</strong><small>Latest recorded sessions</small><div className="stat-foot">Last activity: {dateLabel(sessions[0]?.last_seen_at || sessions[0]?.connected_at)}</div></div>
               </div>
-
               <section className="access-overview panel">
                 <div><div className="eyebrow">SERVER CONNECTION PROTECTION</div><h2>Per-server Access Code Gate</h2><p>{profiles.filter((profile) => profile.access_code_required).length} server(s) zinahitaji code; kila server ina ruhusa na muda wake tofauti.</p></div>
                 <div className="access-overview-action"><span className="pill enabled">{profiles.filter((profile) => profile.access_code_required).length} GATES ON</span><button className="secondary-btn" onClick={() => setView("access")}>Manage access <Icon name="arrow" /></button></div>
@@ -578,15 +552,14 @@ export default function App() {
               </section>
             </>
           )}
-
           {view === "servers" && (
             <>
               <div className="page-heading"><div><div className="eyebrow">TUNNEL CONFIGURATION</div><h1>Server profiles</h1><p>Hifadhi taarifa za DNSTT + SSH na Slipstream + SSH.</p></div><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add profile</button></div>
               <div className="profile-summary"><div><span>All profiles</span><b>{profiles.length}</b></div><div><span>Enabled</span><b>{profiles.filter((p) => p.enabled).length}</b></div><div><span>DNSTT + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("dnstt")).length}</b></div><div><span>Slipstream + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("slipstream")).length}</b></div></div>
+              <Socks5ProxyAdmin />
               {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH au Slipstream + SSH.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}>{profileLogoUrl(profile) ? <a href="https://hunter.io/api/logo" target="_blank" rel="noreferrer" aria-label="Logo by Hunter"><img src={profileLogoUrl(profile)!} alt="Halotel" loading="lazy" style={{ width: 38, height: 38, objectFit: "contain" }} /></a> : <Icon name="server" />}</div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></div><div className="server-gate-row"><div><b>Access Code Gate</b><small>25-second connection grace</small></div><label className="gate-toggle"><input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} /><span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b></label></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
             </>
           )}
-
           {view === "access" && (
             <>
               <div className="page-heading"><div><div className="eyebrow">SERVER-SCOPED AUTHORIZATION</div><h1>Access control</h1><p>Kila server ina toggle yake. Gate ikiwashwa, kifaa kitaunganishwa kwa sekunde 25 tu kabla ya kuombwa code.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> Refresh</button></div>
@@ -637,7 +610,6 @@ export default function App() {
               </div>
             </>
           )}
-
           {view === "sessions" && (
             <>
               <div className="page-heading"><div><div className="eyebrow">LIVE DEVICE ACTIVITY</div><h1>Connected devices</h1><p>Sessions zilizorekodiwa na VPN app.</p></div><button className="secondary-btn" onClick={() => void loadData()} disabled={loadingData}><Icon name="refresh" /> Refresh data</button></div>
@@ -649,7 +621,6 @@ export default function App() {
           {view === "ai" && <AiAdmin user={user} />}
         </div>
       </main>
-
       {formOpen && (
         <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) { setFormOpen(false); setSshPassword(""); } }}>
           <div className="profile-modal">
@@ -683,7 +654,6 @@ export default function App() {
     </div>
   );
 }
-
 function SessionTable({ sessions, profiles }: { sessions: VpnSession[]; profiles: Profile[] }) {
   const profileName = (id: string | null) => profiles.find((p) => p.id === id)?.name || "—";
   if (!sessions.length) return <div className="table-empty"><div className="empty-icon"><Icon name="device" /></div><b>No device sessions found</b><span>Connection data itaonekana baada ya VPN app kurekodi sessions.</span></div>;
