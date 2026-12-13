@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/socks5-proxy-scan",
+      "schedule": "*/15 * * * *"
+    }
+  ]
+}
