@@ -103,7 +103,6 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramAutoCover, setTelegramAutoCover] = useState<{title:string;posterUrl:string;source:string} | null>(null);
   const [telegramCoverSearchBusy, setTelegramCoverSearchBusy] = useState(false);
   const [telegramCoverSearchError, setTelegramCoverSearchError] = useState("");
-  const [telegramPostCover, setTelegramPostCover] = useState<File | null>(null);
   const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState("");
@@ -291,16 +290,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     if (!supabase) return;
     setTelegramImportBusy(true); setError(""); setNotice("");
     try {
-      let coverUrl: string | null = null;
-      if (telegramPostCover && !telegramPostCoverLink.trim()) {
-        const path = "covers/" + crypto.randomUUID() + "-" + telegramPostCover.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const { error: coverError } = await supabase.storage.from("hub-covers").upload(path, telegramPostCover, {
-          contentType: telegramPostCover.type || "image/jpeg",
-          upsert: false,
-        });
-        if (coverError) throw coverError;
-        coverUrl = supabase.storage.from("hub-covers").getPublicUrl(path).data.publicUrl;
-      }
+      const coverUrl: string | null = null;
       const result = await telegramRequest({
         link: telegramPostUrl.trim(),
         title: telegramPostTitle.trim(),
@@ -308,9 +298,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         coverUrl,
         coverPostLink: telegramPostCoverLink.trim(),
       }, "/api/telegram-import");
-      setTelegramPostUrl(""); setTelegramPostTitle(""); setTelegramPostCoverLink(""); setTelegramPostCategory("movie"); setTelegramPostCover(null);
-      const coverInput = document.getElementById("hub-telegram-cover") as HTMLInputElement | null;
-      if (coverInput) coverInput.value = "";
+      setTelegramPostUrl(""); setTelegramPostTitle(""); setTelegramPostCoverLink(""); setTelegramPostCategory("movie");
       const typeLabel = result.type === "movie" ? "video" : result.type === "image" ? "picha" : "file";
       setNotice("Telegram imehifadhiwa: " + result.title + " (" + typeLabel + "). " + (result.coverSource ? "Cover: " + result.coverSource + "." : "Cover haikupatikana; unaweza kupakia mwenyewe.") + " Media yenyewe imebaki Telegram.");
       await refresh();
@@ -594,9 +582,6 @@ export default function HubAdmin({ userId }: { userId: string }) {
             <label className="wide">Telegram Cover Post Link (hiari)
               <input type="url" value={telegramPostCoverLink} onChange={e => setTelegramPostCoverLink(e.target.value)} placeholder="https://t.me/channel/456" />
               <small>Bandika link ya post ya Telegram yenye picha ya cover. Mfumo uta-fetch picha hiyo na kuihifadhi kama cover ya movie hii pekee. Ikiwa huna link, cover APIs zitatumika. Link hii ina kipaumbele kuliko picha ya kuchagua kwenye simu.</small>
-            </label>
-            <label className="wide">Cover ya mkono (hiari — itachukua nafasi ya cover iliyotafutwa automatic)
-              <input id="hub-telegram-cover" type="file" accept="image/*" onChange={e => setTelegramPostCover(e.target.files?.[0] || null)} />
             </label>
             <div className="hub-form-actions">
               <button className="hub-button primary" type="submit" disabled={telegramImportBusy || !telegramPostUrl.trim()}>
