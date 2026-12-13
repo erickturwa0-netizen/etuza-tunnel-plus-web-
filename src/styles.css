@@ -549,3 +549,36 @@ button, .primary-btn, .secondary-btn, .danger-btn {
     transform: translateZ(0);
   }
 }
+
+
+/* SOCKS5 proxy pool admin */
+.proxy-admin { display:flex; flex-direction:column; gap:18px; }
+.proxy-stat-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.proxy-stat { background:#101d30; border:1px solid #26364b; border-radius:15px; padding:18px; display:flex; flex-direction:column; gap:5px; }
+.proxy-stat b { font-size:30px; color:#f4f7fb; }
+.proxy-stat span { font-size:12px; color:#93a4b8; }
+.proxy-stat.alive b { color:#3bd49a; }
+.proxy-stat.warn b { color:#f4b65e; }
+.proxy-upload { display:flex; flex-direction:column; gap:14px; }
+.proxy-upload h2 { margin:5px 0; }
+.proxy-upload p { color:#91a2b7; margin:0; line-height:1.6; }
+.proxy-upload-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.proxy-upload-row input { flex:1; min-width:220px; color:#cbd5e1; }
+.proxy-upload small { color:#8294aa; }
+.proxy-table-wrap { width:100%; overflow:auto; }
+.proxy-table { width:100%; border-collapse:collapse; min-width:760px; }
+.proxy-table th,.proxy-table td { padding:13px 12px; border-bottom:1px solid #26364b; text-align:left; font-size:12px; color:#c7d2e0; }
+.proxy-table th { color:#8497ad; font-weight:600; }
+.proxy-table td b { color:#edf4fb; }
+.proxy-table td small { display:block; max-width:240px; color:#e6a35d; margin-top:5px; overflow-wrap:anywhere; }
+.proxy-status { display:inline-flex; border-radius:30px; padding:5px 9px; font-size:10px; font-weight:700; letter-spacing:.04em; background:#26364b; color:#cbd5e1; }
+.proxy-status.alive { color:#4adea5; background:#103a31; }
+.proxy-status.checking { color:#91c9ff; background:#173653; }
+.proxy-status.unhealthy { color:#ffc36b; background:#49331b; }
+.proxy-status.removed { color:#fca5a5; background:#45242b; }
+.proxy-refresh-label { color:#8fa1b6; font-size:12px; }
+.proxy-invalid-list { display:grid; gap:7px; color:#f0b46b; font-size:12px; }
+.proxy-policy-note { border:1px solid #25415a; background:#0c1c2c; padding:16px 18px; border-radius:14px; display:flex; flex-direction:column; gap:7px; }
+.proxy-policy-note b { color:#e4edf7; font-size:13px; }
+.proxy-policy-note span { color:#94a8bd; font-size:12px; line-height:1.6; }
+@media(max-width:720px) { .proxy-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .proxy-upload-row { align-items:stretch; flex-direction:column; } .proxy-upload-row input { width:100%; min-width:0; } }
