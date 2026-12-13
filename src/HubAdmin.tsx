@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 import "./hub.css";
+import TelegramChannelImport from "./TelegramChannelImport";
 
 type HubContent = {
   id: string;
@@ -558,6 +559,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
           </form>
         </div>
       </section>
+
+      <TelegramChannelImport onImported={refresh} />
 
       <section className="hub-panel hub-telegram-import-panel">
         <div className="hub-section-title">
