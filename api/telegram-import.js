@@ -84,7 +84,7 @@ async function fetchTelegramCoverImage(parsed) {
   });
   if (!page.ok) throw new Error("Telegram cover post haijafunguka. Hakikisha ni public post yenye picha.");
   const html = await page.text();
-  const tags = html.match(/<meta\\b[^>]*>/gi) || [];
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
   let imageUrl = "";
   for (const tag of tags) {
     if (!/(?:property|name)=["'](?:og:image|twitter:image)["']/i.test(tag)) continue;
@@ -94,7 +94,7 @@ async function fetchTelegramCoverImage(parsed) {
   if (!imageUrl) throw new Error("Telegram post hii haina picha ya cover inayoweza kuchukuliwa.");
   let image;
   try { image = new URL(imageUrl, "https://t.me"); } catch { throw new Error("Telegram imerudisha image URL isiyo sahihi."); }
-  const allowedHost = /(^|\\.)(telesco\\.pe|telegram\\.org|telegram-cdn\\.org|cdn-telegram\\.org)$/i;
+  const allowedHost = /(^|\.)(telesco\.pe|telegram\.org|telegram-cdn\.org|cdn-telegram\.org)$/i;
   if (image.protocol !== "https:" || !allowedHost.test(image.hostname)) throw new Error("Chanzo cha picha ya Telegram hakijathibitishwa.");
   const response = await fetch(image.toString(), { redirect: "follow" });
   if (!response.ok) throw new Error("Imeshindikana kupakua cover kutoka Telegram.");
