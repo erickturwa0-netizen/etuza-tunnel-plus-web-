@@ -11,7 +11,7 @@ const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, dupl
 export default function TelegramChannelImport({ onImported }: Props) {
   const [channelUrl, setChannelUrl] = useState("");
   const [category, setCategory] = useState<"movie" | "tv_series" | "anime">("movie");
-  const [batchSize, setBatchSize] = useState("20");
+  const [batchSize, setBatchSize] = useState("300");
   const [offsetId, setOffsetId] = useState(0);
   const [busy, setBusy] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -43,16 +43,18 @@ export default function TelegramChannelImport({ onImported }: Props) {
       let more = true;
       let aggregate: Totals = fromBeginning ? { ...emptyTotals } : { ...totals };
       let latestAiWarning = "";
+      let batchScanned = 0;
 
-      while (more && !stopRef.current) {
+      while (more && (!stopRef.current || batchScanned > 0)) {
         const response = await fetch("/api/telegram-channel-import", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token },
-          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Number(batchSize), offsetId: cursor }),
+          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Math.min(50, Math.max(1, Number(batchSize) - batchScanned)), offsetId: cursor }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Bulk import haikufanikiwa.");
 
+        batchScanned += Number(result.scanned) || 0;
         aggregate = {
           pages: aggregate.pages + 1,
           scanned: aggregate.scanned + (Number(result.scanned) || 0),
@@ -72,7 +74,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
         setHasMore(more);
         if (result.aiWarning) latestAiWarning = String(result.aiWarning);
         setProgress("Makundi " + aggregate.pages + " · Posts zilizokaguliwa " + aggregate.scanned + " · Video " + aggregate.videos + " · Zilizoingizwa " + aggregate.imported + " · AI imechambua " + aggregate.aiProcessed);
-        if (!importAll || !more || stopRef.current) break;
+        if (batchScanned >= Number(batchSize)) batchScanned = 0;
+        if (!importAll || !more || (stopRef.current && batchScanned === 0)) break;
       }
 
       const stopped = stopRef.current && more;
@@ -118,7 +121,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         </label>
         <label>Posts kwa kila kundi
           <select value={batchSize} onChange={e => setBatchSize(e.target.value)}>
-            <option value="10">10 posts</option><option value="20">20 posts</option><option value="30">30 posts</option><option value="50">50 posts</option>
+            <option value="50">50 posts</option><option value="100">100 posts</option><option value="200">200 posts</option><option value="300">300 posts</option>
           </select>
         </label>
         <div className="hub-form-actions">
@@ -129,7 +132,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
             Endelea / Resume import yote
           </button>
           {busy && <button className="hub-button secondary" type="button" onClick={() => { stopRef.current = true; }}>Simamisha baada ya kundi hili</button>}
-          <small>Hakuna kikomo cha jumla cha movie 50. 10/20/30/50 ni ukubwa wa kundi moja tu; mfumo utaendelea kurasa zote mpaka mwisho. Ukikatika, bonyeza Resume. Public channel pekee; video hazipakuliwi wala kuhifadhiwa Supabase.</small>
+          <small>Hakuna kikomo cha jumla cha movie 50. 300 ni ukubwa wa kundi moja (API inasoma vipande vya usalama vya hadi posts 50); mfumo utaendelea kurasa zote mpaka mwisho. Ukikatika, bonyeza Resume. Public channel pekee; video hazipakuliwi wala kuhifadhiwa Supabase.</small>
         </div>
       </form>
       {(totals.pages > 0) && <div className="hub-alert success">Jumla mpaka sasa: {totals.imported} movie zimeingizwa · {totals.duplicates} duplicate · {totals.failed} zimeshindwa · {totals.aiProcessed} zimechambuliwa na AI.</div>}
