@@ -112,6 +112,9 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramPostUrl, setTelegramPostUrl] = useState("");
   const [telegramPostTitle, setTelegramPostTitle] = useState("");
   const [telegramPostCategory, setTelegramPostCategory] = useState<"movie" | "tv_series" | "anime">("movie");
+  const [telegramAutoCover, setTelegramAutoCover] = useState<{title:string;posterUrl:string;source:string} | null>(null);
+  const [telegramCoverSearchBusy, setTelegramCoverSearchBusy] = useState(false);
+  const [telegramCoverSearchError, setTelegramCoverSearchError] = useState("");
   const [telegramPostCover, setTelegramPostCover] = useState<File | null>(null);
   const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
@@ -333,6 +336,47 @@ export default function HubAdmin({ userId }: { userId: string }) {
     void refresh();
     void loadTelegramStatus();
   }, [refresh]);
+
+  // Search poster APIs automatically while the admin types the Telegram content title.
+  useEffect(() => {
+    const query = telegramPostTitle.trim();
+    if (query.length < 2) {
+      setTelegramAutoCover(null);
+      setTelegramCoverSearchError("");
+      setTelegramCoverSearchBusy(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (!supabase) return;
+      setTelegramCoverSearchBusy(true);
+      setTelegramAutoCover(null);
+      setTelegramCoverSearchError("");
+      try {
+        const { data, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
+        const response = await fetch("/api/cover-search?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(telegramPostCategory), {
+          headers: { Authorization: "Bearer " + data.session.access_token },
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || "Cover search haikufanikiwa.");
+        const first = Array.isArray(result.results) ? result.results[0] : null;
+        if (!cancelled && first?.posterUrl) {
+          setTelegramAutoCover({ title: first.title || query, posterUrl: first.posterUrl, source: first.source || "Cover API" });
+        } else if (!cancelled) {
+          setTelegramAutoCover(null);
+        }
+      } catch (e) {
+        if (!cancelled) setTelegramCoverSearchError(e instanceof Error ? e.message : "Imeshindikana kutafuta cover.");
+      } finally {
+        if (!cancelled) setTelegramCoverSearchBusy(false);
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [telegramPostTitle, telegramPostCategory]);
 
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
@@ -616,12 +660,22 @@ export default function HubAdmin({ userId }: { userId: string }) {
             <label className="wide">Jina la maudhui (hiari)
               <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
             </label>
+            <div className="wide hub-telegram-auto-cover">
+              {telegramCoverSearchBusy ? <p className="hub-telegram-hint">Inatafuta cover moja kwa moja kupitia APIs...</p>
+                : telegramAutoCover ? <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <img src={telegramAutoCover.posterUrl} alt={telegramAutoCover.title} style={{ width: 104, maxHeight: 150, objectFit: "cover", borderRadius: 8 }} />
+                  <div><strong>Cover imepatikana automatic</strong><p>{telegramAutoCover.title}</p><small>Chanzo: {telegramAutoCover.source}. Itahifadhiwa pamoja na Telegram post.</small></div>
+                </div>
+                : telegramCoverSearchError ? <p className="hub-telegram-hint">{telegramCoverSearchError}</p>
+                : telegramPostTitle.trim().length >= 2 ? <p className="hub-telegram-hint">Cover haijapatikana bado. Unaweza kuendelea; mfumo utajaribu tena wakati wa ku-import.</p>
+                : <p className="hub-telegram-hint">Andika jina la movie/series/anime hapo juu; cover itatafutwa na kuonekana hapa bila kubonyeza kitufe.</p>}
+            </div>
             <label>Aina ya maudhui
               <select value={telegramPostCategory} onChange={e => setTelegramPostCategory(e.target.value as typeof telegramPostCategory)}>
                 <option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="anime">Anime</option>
               </select>
             </label>
-            <label className="wide">Cover image (hiari — picha ya cover pekee ndiyo inapakiwa)
+            <label className="wide">Cover ya mkono (hiari — itachukua nafasi ya cover iliyotafutwa automatic)
               <input id="hub-telegram-cover" type="file" accept="image/*" onChange={e => setTelegramPostCover(e.target.files?.[0] || null)} />
             </label>
             <div className="hub-form-actions">
