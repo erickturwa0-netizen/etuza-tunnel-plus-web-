@@ -45,6 +45,17 @@ type TelegramPanelState = {
   proxyPort: number | null;
 };
 
+type HubMediaEvent = {
+  id: string;
+  content_id: string | null;
+  content_title: string;
+  device_id: string;
+  device_label: string;
+  action: "stream" | "download";
+  occurred_at: string;
+  last_seen_at: string;
+};
+
 type HubDevice = {
   id: string;
   access_code_id: string;
@@ -76,6 +87,9 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [items, setItems] = useState<HubContent[]>([]);
   const [codes, setCodes] = useState<HubCode[]>([]);
   const [devices, setDevices] = useState<HubDevice[]>([]);
+  const [mediaEvents, setMediaEvents] = useState<HubMediaEvent[]>([]);
+  const [mediaEventTotals, setMediaEventTotals] = useState({ streams: 0, downloads: 0 });
+  const [analyticsError, setAnalyticsError] = useState("");
   const [requireAccessCode, setRequireAccessCode] = useState(true);
   const [accessCodeSettingBusy, setAccessCodeSettingBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -129,6 +143,23 @@ export default function HubAdmin({ userId }: { userId: string }) {
     setCodes((codeResult.data || []) as HubCode[]);
     setDevices((deviceResult.data || []) as HubDevice[]);
     if (settingsResult.data) setRequireAccessCode(Boolean(settingsResult.data.require_access_code));
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
+      const response = await fetch("/api/hub-analytics", {
+        headers: { Authorization: "Bearer " + sessionData.session.access_token },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Analytics haipatikani.");
+      setMediaEvents(Array.isArray(result.events) ? result.events : []);
+      setMediaEventTotals({
+        streams: Number(result.totals?.streams || 0),
+        downloads: Number(result.totals?.downloads || 0),
+      });
+      setAnalyticsError("");
+    } catch (analyticsFailure) {
+      setAnalyticsError(analyticsFailure instanceof Error ? analyticsFailure.message : "Imeshindikana kupakia analytics.");
+    }
     setLoading(false);
   }, []);
 
@@ -462,6 +493,34 @@ export default function HubAdmin({ userId }: { userId: string }) {
         <div><span>Access codes</span><b>{codes.length}</b></div>
         <div><span>Vifaa vyenye access hai</span><b>{activeDevices.length}</b></div>
       </div>
+
+      <section className="hub-panel">
+        <div className="hub-section-title">
+          <div><h2>Streaming & Downloads Analytics</h2><p>Inaonyesha kifaa kilichoanzisha stream au download. Kifaa kimoja huhesabiwa mara moja kwa movie na aina ya kitendo kwa siku.</p></div>
+          <span className="hub-count">{mediaEvents.length} matukio ya karibuni</span>
+        </div>
+        <div className="hub-stats">
+          <div><span>Streaming</span><b>{mediaEventTotals.streams}</b></div>
+          <div><span>Downloads</span><b>{mediaEventTotals.downloads}</b></div>
+        </div>
+        {analyticsError && <div className="hub-alert error">{analyticsError}</div>}
+        {mediaEvents.length === 0 ? <div className="hub-empty">{analyticsError ? "Takwimu hazijapatikana." : "Bado hakuna stream au download iliyorekodiwa."}</div> : (
+          <div className="hub-table-wrap">
+            <table>
+              <thead><tr><th>Aina</th><th>Movie / File</th><th>Kifaa</th><th>Device ID</th><th>Muda</th></tr></thead>
+              <tbody>
+                {mediaEvents.map(event => <tr key={event.id}>
+                  <td><span className={event.action === "stream" ? "hub-status active" : "hub-status"}>{event.action === "stream" ? "STREAM" : "DOWNLOAD"}</span></td>
+                  <td>{event.content_title}</td>
+                  <td>{event.device_label || "Android device"}</td>
+                  <td><span className="hub-device-id" title={event.device_id}>{event.device_id}</span></td>
+                  <td>{dateText(event.occurred_at)}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="hub-panel hub-telegram-panel">
         <div className="hub-section-title">
