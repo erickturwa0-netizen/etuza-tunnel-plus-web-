@@ -70,12 +70,14 @@ Deno.serve(async (req: Request) => {
     const deviceToken = String(body.deviceToken || "").trim();
     const contentId = String(body.contentId || "").trim();
     const deviceId = String(body.deviceId || "").trim();
+    const deviceLabel = String(body.deviceLabel || "Android device").trim().replace(/[\\r\\n\\t]/g, " ").slice(0, 80) || "Android device";
+    const requestedAction = String(body.action || "").trim().toLowerCase();
     if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128) {
       return reply(400, { valid: false, message: "Content or device details are invalid" });
     }
 
     const { data: content, error: contentError } = await admin.from("hub_content")
-      .select("id,content_type,media_url,download_url,media_path,file_name,mime_type,telegram_source_url")
+      .select("id,title,content_type,media_url,download_url,media_path,file_name,mime_type,telegram_source_url")
       .eq("id", contentId).eq("is_published", true).maybeSingle();
     if (contentError || !content) return reply(404, { valid: false, message: "Maudhui haya hayapatikani." });
 
@@ -106,7 +108,7 @@ Deno.serve(async (req: Request) => {
       }
       expiresAt = access.expires_at;
       const { error: touchError } = await admin.from("hub_device_access")
-        .update({ last_seen_at: new Date().toISOString() }).eq("id", access.id);
+        .update({ last_seen_at: new Date().toISOString(), device_label: deviceLabel }).eq("id", access.id);
       if (touchError) return reply(503, { valid: false, message: "Imeshindikana kusasisha taarifa za kifaa." });
     } else {
       if (code.length < 8 || code.length > 80) {
@@ -141,7 +143,7 @@ Deno.serve(async (req: Request) => {
       const tokenHash = await sha256(returnedToken);
       if (existing) {
         const { error } = await admin.from("hub_device_access").update({
-          access_token_hash: tokenHash, last_seen_at: now.toISOString(),
+          access_token_hash: tokenHash, last_seen_at: now.toISOString(), device_label: deviceLabel,
         }).eq("id", existing.id);
         if (error) return reply(503, { valid: false, message: "Imeshindikana kusasisha ruhusa." });
       } else {
@@ -152,11 +154,33 @@ Deno.serve(async (req: Request) => {
           return reply(403, { valid: false, needsCode: true, message: "Code hii imetumika kwenye idadi ya juu ya vifaa." });
         }
         const { error } = await admin.from("hub_device_access").insert({
-          access_code_id: accessCode.id, device_id: deviceId, device_label: "Android device",
+          access_code_id: accessCode.id, device_id: deviceId, device_label: deviceLabel,
           access_token_hash: tokenHash, activated_at: now.toISOString(), last_seen_at: now.toISOString(), expires_at: expiresAt,
         });
         if (error) return reply(503, { valid: false, message: "Imeshindikana kuanzisha ruhusa ya kifaa." });
       }
+    }
+
+
+    const mediaAction = content.content_type === "file"
+      ? "download"
+      : content.content_type === "movie"
+        ? (requestedAction === "download" ? "download" : "stream")
+        : null;
+    if (mediaAction) {
+      const eventNow = new Date();
+      const eventTime = eventNow.toISOString();
+      const { error: eventError } = await admin.from("hub_media_events").upsert({
+        content_id: content.id,
+        content_title: content.title,
+        device_id: deviceId,
+        device_label: deviceLabel,
+        action: mediaAction,
+        event_day: eventTime.slice(0, 10),
+        occurred_at: eventTime,
+        last_seen_at: eventTime,
+      }, { onConflict: "content_id,device_id,action,event_day" });
+      if (eventError) console.error("[hub-media-analytics] event_write_failed", eventError.message);
     }
 
     let signedUrl: string | null = null;
