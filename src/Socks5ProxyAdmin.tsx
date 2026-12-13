@@ -11,6 +11,7 @@ const dateText=(v:string|null)=>v?new Date(v).toLocaleString():"—";
 export default function Socks5ProxyAdmin(){
   const [rows,setRows]=useState<ProxyRow[]>([]);
   const [file,setFile]=useState<File|null>(null);
+  const [pasteText,setPasteText]=useState("");
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
@@ -40,14 +41,14 @@ export default function Socks5ProxyAdmin(){
   },[request]);
   useEffect(()=>{void load();},[load]);
   async function upload(event:React.FormEvent<HTMLFormElement>){
-    event.preventDefault();if(!file)return;
+    event.preventDefault();if(!file&&!pasteText.trim())return;
     setBusy(true);setError("");setNotice("");setInvalid([]);
     try{
-      const text=await file.text();
-      const data=await request("/api/socks5-proxy-pool",{text,fileName:file.name});
+      const text=file?await file.text():pasteText;
+      const data=await request("/api/socks5-proxy-pool",{text,fileName:file?.name||"pasted-proxies.txt"});
       setInvalid(data.invalid||[]);
       setNotice("Imeingiza "+data.imported+" proxy. Zilizochunguzwa sasa hivi: "+(data.scan?.scanned||0)+". Zilizobaki zitaendelea kuchunguzwa na ratiba.");
-      setFile(null);
+      setFile(null);setPasteText("");
       const input=document.getElementById("socks5-proxy-file") as HTMLInputElement|null;if(input)input.value="";
       await load();
     }catch(e){setError(e instanceof Error?e.message:"Upload imeshindwa");}
@@ -78,6 +79,7 @@ export default function Socks5ProxyAdmin(){
     <form className="panel proxy-upload" onSubmit={upload}>
       <div><div className="eyebrow">IMPORT PROXY LIST</div><h2>Upload TXT file</h2><p>Proxy moja kwa kila mstari. Inakubali host:port, socks5://host:port na socks5://user:pass@host:port. Mistari ya # au // itapuuzwa.</p></div>
       <div className="proxy-upload-row"><input id="socks5-proxy-file" type="file" accept=".txt,text/plain" onChange={e=>setFile(e.target.files?.[0]||null)}/><button className="primary-btn" disabled={!file||busy}>{busy?"Processing…":"Upload & scan"}</button></div>
+      <div className="proxy-paste-block"><label htmlFor="socks5-proxy-paste">Au paste proxy list hapa (IP:PORT moja kwa kila mstari)</label><textarea id="socks5-proxy-paste" className="proxy-paste-area" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={"1.52.222.176:1080\n45.185.119.47:1080\n45.228.234.194:1080\n..."} rows={9} spellCheck={false}/><small>Unaweza kubandika orodha ndefu. Mistari isiyo sahihi itaonyeshwa kwenye Invalid lines; duplicate zitaondolewa. Kisha bonyeza Upload &amp; scan.</small></div>
       <small>Limit: 500 KB / 1000 lines. Credentials huhifadhiwa zikiwa encrypted.</small>
     </form>
     {notice&&<div className="alert success">{notice}</div>}
