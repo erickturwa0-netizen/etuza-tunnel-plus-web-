@@ -73,8 +73,8 @@ function safeError(error) {
 
 function titleFrom(message, fileName) {
   const caption = String(message.message || message.text || "").trim();
-  const firstLine = caption.split("\\n").map(s => s.trim()).find(Boolean);
-  const fromFile = String(fileName || "").replace(/\\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  const firstLine = caption.split(/\r?\n/).map(s => s.trim()).find(Boolean);
+  const fromFile = String(fileName || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
   return String(firstLine || fromFile || ("Telegram movie " + message.id)).replace(/^[@#]+/, "").slice(0, 160);
 }
 
@@ -110,97 +110,109 @@ function parseAiItems(value) {
 }
 
 async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
-  if (!movies.length) return { used: false, error: null };
+  if (!movies.length) return { used: false, processed: 0, error: null };
   const { data: settings, error: settingsError } = await client.from("ai_settings")
     .select("enabled,provider,base_url,default_model,enabled_models").eq("id", 1).single();
   if (settingsError || !settings || !settings.enabled) {
-    return { used: false, error: settingsError ? "AI_SETTINGS_UNAVAILABLE" : "AI_DISABLED" };
+    return { used: false, processed: 0, error: settingsError ? "AI_SETTINGS_UNAVAILABLE" : "AI_DISABLED" };
   }
   const model = settings.default_model;
   const enabledModels = Array.isArray(settings.enabled_models) ? settings.enabled_models : [];
-  if (!model || !enabledModels.includes(model)) return { used: false, error: "AI_MODEL_NOT_ENABLED" };
+  if (!model || !enabledModels.includes(model)) return { used: false, processed: 0, error: "AI_MODEL_NOT_ENABLED" };
 
-  const input = movies.map(movie => ({
-    id: String(movie.id),
-    title: movie.title,
-    file_name: movie.fileName || "",
-    caption: String(movie.description || "").slice(0, 360),
-  }));
-  const prompt = [
-    "You are ETUZA HUB's media metadata cleaner. Analyze Telegram video-post metadata.",
-    "Return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
-    "Normalize spelling, remove channel adverts, emojis, hashtags and codec/quality junk from titles. Preserve the real official title and meaningful season/episode details.",
-    "Use caption and filename as evidence. Do not invent plot details, years, titles, seasons or categories. If uncertain, keep the best source title and set needs_review=true with low confidence.",
-    "Descriptions must be a short cleaned summary of information present in the caption only; if none, return an empty string.",
-    "The selected category is " + selectedCategory + ". Change it only when the evidence clearly indicates another supported category.",
-    "Input posts: " + JSON.stringify(input),
-  ].join("\n");
-  if (prompt.length > 19000) return { used: false, error: "AI_BATCH_TOO_LARGE" };
+  let processed = 0;
+  let used = false;
+  const errors = [];
+  // Small AI batches keep the configured provider request within safe URL/context limits.
+  for (let offset = 0; offset < movies.length; offset += 8) {
+    const batch = movies.slice(offset, offset + 8);
+    const input = batch.map(movie => ({
+      id: String(movie.id),
+      title: movie.title,
+      file_name: movie.fileName || "",
+      caption: String(movie.description || "").slice(0, 280),
+    }));
+    const prompt = [
+      "You are ETUZA HUB's professional movie and TV metadata researcher.",
+      "Analyze these Telegram video posts and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"franchise\":string|null,\"installment\":string|null,\"part\":string|null,\"season\":number|null,\"episode\":number|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
+      "Write every cleaned title in clear English. Prefer the official English/international release title; do not translate a proper title literally when an official English title exists. Remove channel names, adverts, emojis, hashtags, codec names, resolutions, file extensions and unrelated promotional text.",
+      "Identify the correct release year. For sequels and franchises, identify the correct official installment and full official sequel title, not just a guessed Part number. Examples of style: The Fast and the Furious (2001); 2 Fast 2 Furious (2003); Tokyo Drift (2006). Keep distinct movies as distinct records.",
+      "For a multi-part film, use the official title and fill franchise, installment and part when supported by evidence. For TV, identify season and episode only when evidence supports them. Do not confuse movie sequel numbers with seasons or episodes.",
+      "Use the Telegram caption and filename as primary evidence. You may use well-known public movie knowledge to resolve the official English title and year, but never invent a year, part, season, episode, plot or franchise. If uncertain, preserve the best identifiable title, set needs_review=true and lower confidence.",
+      "Return a short English description only when supported by the caption or reliable known metadata. If no reliable description is available, return an empty string.",
+      "The selected channel category is " + selectedCategory + ". Change category only if evidence clearly proves another supported type.",
+      "Input posts: " + JSON.stringify(input),
+    ].join("\n");
 
-  const started = Date.now();
-  let status = "error";
-  let responseText = "";
-  let errorCode = null;
-  try {
-    const endpoint = new URL(settings.base_url);
-    endpoint.searchParams.set("text", prompt);
-    endpoint.searchParams.set("model", model);
-    const upstream = await fetch(endpoint.toString(), {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(38000),
-    });
-    const raw = await upstream.text();
-    let data;
-    try { data = JSON.parse(raw); } catch { throw new Error("UPSTREAM_INVALID_JSON"); }
-    if (!upstream.ok || data?.success === false) throw new Error("UPSTREAM_HTTP_" + upstream.status);
-    responseText = aiReplyText(data);
-    if (!responseText) throw new Error("UPSTREAM_EMPTY_REPLY");
-    const aiItems = parseAiItems(responseText);
-    const byId = new Map(aiItems.map(item => [String(item.id), item]));
-    for (const movie of movies) {
-      const item = byId.get(String(movie.id));
-      if (!item || typeof item.title !== "string" || !item.title.trim()) {
-        movie.aiStatus = "review";
-        continue;
-      }
-      const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
-      const title = item.title.trim().replace(/\s+/g, " ").slice(0, 160);
-      const description = typeof item.description === "string" ? item.description.trim().slice(0, 4000) : "";
-      const year = Number(item.year);
-      movie.title = title;
-      if (description) movie.description = description;
-      else if (movie.description) movie.description = movie.description.slice(0, 4000);
-      if (Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2) {
-        const yearText = "Mwaka: " + year;
-        if (!movie.description.toLowerCase().includes(yearText.toLowerCase())) {
-          movie.description = [yearText, movie.description].filter(Boolean).join("\n");
+    const started = Date.now();
+    let status = "error";
+    let responseText = "";
+    let errorCode = null;
+    try {
+      const endpoint = new URL(settings.base_url);
+      endpoint.searchParams.set("text", prompt);
+      endpoint.searchParams.set("model", model);
+      const upstream = await fetch(endpoint.toString(), {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(38000),
+      });
+      const raw = await upstream.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error("UPSTREAM_INVALID_JSON"); }
+      if (!upstream.ok || data?.success === false) throw new Error("UPSTREAM_HTTP_" + upstream.status);
+      responseText = aiReplyText(data);
+      if (!responseText) throw new Error("UPSTREAM_EMPTY_REPLY");
+      const aiItems = parseAiItems(responseText);
+      const byId = new Map(aiItems.map(item => [String(item.id), item]));
+      for (const movie of batch) {
+        const item = byId.get(String(movie.id));
+        if (!item || typeof item.title !== "string" || !item.title.trim()) {
+          movie.aiStatus = "review";
+          continue;
         }
+        const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
+        const year = Number(item.year);
+        let title = item.title.trim().replace(/\s+/g, " ").slice(0, 160);
+        if (Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2 &&
+            !new RegExp("\\b" + year + "\\b").test(title)) {
+          title += " (" + year + ")";
+        }
+        movie.title = title;
+        const description = typeof item.description === "string" ? item.description.trim().slice(0, 2500) : "";
+        const details = [];
+        if (Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2) details.push("Release year: " + year);
+        if (typeof item.franchise === "string" && item.franchise.trim()) details.push("Franchise: " + item.franchise.trim().slice(0, 120));
+        if (typeof item.installment === "string" && item.installment.trim()) details.push("Installment: " + item.installment.trim().slice(0, 80));
+        if (typeof item.part === "string" && item.part.trim()) details.push("Part: " + item.part.trim().slice(0, 80));
+        if (Number.isInteger(Number(item.season)) && Number(item.season) > 0) details.push("Season: " + Number(item.season));
+        if (Number.isInteger(Number(item.episode)) && Number(item.episode) > 0) details.push("Episode: " + Number(item.episode));
+        movie.description = [details.join(" · "), description || String(movie.description || "").slice(0, 1800)].filter(Boolean).join("\n").slice(0, 4000);
+        if (["movie", "tv_series", "anime"].includes(item.category) && confidence >= 0.78) movie.category = item.category;
+        movie.aiConfidence = confidence;
+        movie.aiStatus = item.needs_review === true || confidence < 0.72 ? "review" : "cleaned";
+        processed++;
       }
-      if (["movie", "tv_series", "anime"].includes(item.category) && confidence >= 0.78) {
-        movie.category = item.category;
-      }
-      movie.aiConfidence = confidence;
-      movie.aiStatus = item.needs_review === true || confidence < 0.72 ? "review" : "cleaned";
+      status = "success";
+      used = true;
+    } catch (error) {
+      errorCode = error instanceof Error ? error.message.slice(0, 120) : "AI_ERROR";
+      errors.push(errorCode);
+      for (const movie of batch) if (!movie.aiStatus) movie.aiStatus = "review";
     }
-    status = "success";
-  } catch (error) {
-    errorCode = error instanceof Error ? error.message.slice(0, 120) : "AI_ERROR";
+    await client.from("ai_usage_logs").insert({
+      user_id: user.id,
+      model,
+      provider: settings.provider || "viscodev",
+      status,
+      latency_ms: Date.now() - started,
+      prompt_chars: prompt.length,
+      response_chars: responseText.length,
+      error_code: errorCode,
+    });
   }
-  const latency = Date.now() - started;
-  await client.from("ai_usage_logs").insert({
-    user_id: user.id,
-    model,
-    provider: settings.provider || "viscodev",
-    status,
-    latency_ms: latency,
-    prompt_chars: prompt.length,
-    response_chars: responseText.length,
-    error_code: errorCode,
-  });
-  return { used: status === "success", error: errorCode };
+  return { used, processed, error: errors.length ? Array.from(new Set(errors)).join(",") : null };
 }
-
 export const config = { maxDuration: 60 };
 
 export default async function handler(req, res) {
