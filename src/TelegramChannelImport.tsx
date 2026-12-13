@@ -13,7 +13,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [hasMore, setHasMore] = useState(false);
   const [summary, setSummary] = useState("");
   const [error, setError] = useState("");
-  const [results, setResults] = useState<Array<{title:string;status:string;coverFound?:boolean}>>([]);
+  const [results, setResults] = useState<Array<{title:string;status:string;coverFound?:boolean;aiStatus?:string;aiConfidence?:number|null}>>([]);
 
   async function runImport(event?: FormEvent<HTMLFormElement>, fromBeginning = false) {
     event?.preventDefault();
@@ -32,7 +32,11 @@ export default function TelegramChannelImport({ onImported }: Props) {
       setOffsetId(Number(result.nextOffsetId) || 0);
       setHasMore(Boolean(result.hasMore));
       setResults(Array.isArray(result.results) ? result.results : []);
-      setSummary("Posts zilizokaguliwa: " + result.scanned + " · Video zilizopatikana: " + result.videosFound + " · Zilizoingizwa: " + result.imported + " · Zilizokuwepo: " + result.duplicates + " · Zilizoshindwa: " + result.failed + ". Video hazijahifadhiwa Supabase; ni link na taarifa tu.");
+      const aiMessage = result.aiEnhanced
+        ? " · ETUZA AI imesafisha majina na metadata"
+        : " · AI haikutumika (metadata ya chanzo imehifadhiwa)";
+      const aiWarning = result.aiWarning && result.aiWarning !== "AI_DISABLED" ? " · Tahadhari ya AI: " + result.aiWarning : "";
+      setSummary("Posts zilizokaguliwa: " + result.scanned + " · Video zilizopatikana: " + result.videosFound + " · Zilizoingizwa: " + result.imported + " · Zilizokuwepo: " + result.duplicates + " · Zilizoshindwa: " + result.failed + aiMessage + aiWarning + ". Video hazijahifadhiwa Supabase; ni link na taarifa tu.");
       await onImported();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Imeshindikana ku-import channel.");
@@ -70,8 +74,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
           <small>Public channel pekee. Mfumo huingiza video posts tu, haufanyi download ya video. Rudia “posts zinazofuata” hadi channel yote ikaguliwe.</small>
         </div>
       </form>
-      {results.length > 0 && <div className="hub-table-wrap"><table><thead><tr><th>Movie</th><th>Hali</th><th>Cover</th></tr></thead><tbody>
-        {results.map((item, index) => <tr key={item.title + index}><td>{item.title}</td><td>{item.status === "imported" ? "Imeingizwa" : item.status === "duplicate" ? "Ilikuwepo" : "Imeshindwa"}</td><td>{item.coverFound ? "Imepatikana" : "Haipo"}</td></tr>)}
+      {results.length > 0 && <div className="hub-table-wrap"><table><thead><tr><th>Movie</th><th>Hali</th><th>AI</th><th>Cover</th></tr></thead><tbody>
+        {results.map((item, index) => <tr key={item.title + index}><td>{item.title}</td><td>{item.status === "imported" ? "Imeingizwa" : item.status === "duplicate" ? "Ilikuwepo" : "Imeshindwa"}</td><td>{item.aiStatus === "cleaned" ? "Imesafishwa" : item.aiStatus === "review" ? "Kagua jina" : "Original"}{typeof item.aiConfidence === "number" ? " (" + Math.round(item.aiConfidence * 100) + "%)" : ""}</td><td>{item.coverFound ? "Imepatikana" : "Haipo"}</td></tr>)}
       </tbody></table></div>}
     </section>
   );
