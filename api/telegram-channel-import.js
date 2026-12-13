@@ -176,7 +176,7 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
           continue;
         }
         const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
-        movie.imdbId = /^tt\\d{7,9}$/i.test(String(item.imdb_id || "")) ? String(item.imdb_id) : "";
+        movie.imdbId = /^tt\d{7,9}$/i.test(String(item.imdb_id || "")) ? String(item.imdb_id) : "";
         const year = Number(item.year);
         const cleanName = item.title.trim().replace(/\s+/g, " ").replace(/\s*\(?(?:18|19|20|21)\d{2}\)?\s*$/, "").trim().slice(0, 140);
         const validYear = Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2;
