@@ -70,7 +70,7 @@ Deno.serve(async (req: Request) => {
     const deviceToken = String(body.deviceToken || "").trim();
     const contentId = String(body.contentId || "").trim();
     const deviceId = String(body.deviceId || "").trim();
-    const deviceLabel = String(body.deviceLabel || "Android device").trim().replace(/[\\r\\n\\t]/g, " ").slice(0, 80) || "Android device";
+    const deviceLabel = String(body.deviceLabel || "Android device").trim().replace(/[\r\n\t]/g, " ").slice(0, 80) || "Android device";
     const requestedAction = String(body.action || "").trim().toLowerCase();
     if (!/^[0-9a-f-]{36}$/i.test(contentId) || deviceId.length < 8 || deviceId.length > 128) {
       return reply(400, { valid: false, message: "Content or device details are invalid" });
