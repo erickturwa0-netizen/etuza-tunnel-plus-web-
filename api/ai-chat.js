@@ -29,9 +29,8 @@ export default async function handler(req, res) {
   if (!match) return send(res, 401, { error: "Sign in required" });
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-  if (!url || !anonKey || !serviceKey) {
-    return send(res, 503, { error: "AI server is not configured. Set Supabase server credentials in Vercel." });
+  if (!url || !anonKey) {
+    return send(res, 503, { error: "Supabase configuration is missing in Vercel." });
   }
   const token = match[1];
   const authClient = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: "Bearer " + token } } });
@@ -42,8 +41,8 @@ export default async function handler(req, res) {
   if (!text) return send(res, 400, { error: "Andika ujumbe kwanza." });
   if (text.length > 20000) return send(res, 413, { error: "Ujumbe ni mrefu sana. Kikomo ni herufi 20,000." });
 
-  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data: settings, error: settingsError } = await admin.from("ai_settings").select("enabled,provider,base_url,default_model,enabled_models").eq("id", 1).single();
+  // This user-scoped client reads public AI settings and writes only this user's usage row through RLS.
+  const { data: settings, error: settingsError } = await authClient.from("ai_settings").select("enabled,provider,base_url,default_model,enabled_models").eq("id", 1).single();
   if (settingsError || !settings) return send(res, 503, { error: "AI settings hazijapatikana." });
   if (!settings.enabled) return send(res, 503, { error: "ETUZA AI imezimwa kwa muda na admin." });
   const model = typeof req.body?.model === "string" && settings.enabled_models.includes(req.body.model) ? req.body.model : settings.default_model;
@@ -69,7 +68,7 @@ export default async function handler(req, res) {
     errorCode = error instanceof Error ? error.message.slice(0, 120) : "UPSTREAM_ERROR";
   }
   const latency = Date.now() - started;
-  await admin.from("ai_usage_logs").insert({
+  await authClient.from("ai_usage_logs").insert({
     user_id: auth.user.id,
     model,
     provider: settings.provider || "viscodev",
