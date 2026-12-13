@@ -53,6 +53,13 @@ export default function Socks5ProxyAdmin(){
     }catch(e){setError(e instanceof Error?e.message:"Upload imeshindwa");}
     finally{setBusy(false);}
   }
+  async function removeProxy(id:string){
+    if(!window.confirm("Uondoe proxy hii kwenye pool?"))return;
+    setBusy(true);setError("");setNotice("");
+    try{await request("/api/socks5-proxy-pool",{action:"remove",id});setNotice("Proxy imeondolewa kwenye pool.");await load();}
+    catch(e){setError(e instanceof Error?e.message:"Imeshindikana kuondoa proxy");}
+    finally{setBusy(false);}
+  }
   async function rescan(){
     setBusy(true);setError("");setNotice("");
     try{const data=await request("/api/socks5-proxy-scan",{action:"rescan"});setNotice("Scan imekamilika: "+data.scanned+" proxy zimechunguzwa.");await load();}
@@ -78,7 +85,7 @@ export default function Socks5ProxyAdmin(){
     {invalid.length>0&&<section className="panel"><div className="panel-head"><div><h2>Invalid lines</h2><p>Mistari hii haikuingizwa.</p></div></div><div className="proxy-invalid-list">{invalid.slice(0,30).map(x=><div key={x.line}>Line {x.line}: {x.reason}</div>)}</div></section>}
     <section className="panel">
       <div className="panel-head"><div><h2>Proxy inventory</h2><p>Alive proxies pekee ndizo zinazotolewa kwa app kama fallback.</p></div><span className="proxy-refresh-label">{loading?"Loading…":rows.length+" records"}</span></div>
-      {loading?<div className="table-empty">Inapakia proxy pool…</div>:rows.length===0?<div className="table-empty"><b>Hakuna proxy bado</b><span>Upload TXT file ili kuanza.</span></div>:<div className="proxy-table-wrap"><table className="proxy-table"><thead><tr><th>Proxy</th><th>Status</th><th>Latency</th><th>Failures</th><th>Last checked</th><th>Last success</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.host}:{row.port}</b>{row.failure_reason&&<small>{row.failure_reason}</small>}</td><td><span className={"proxy-status "+row.status}>{label(row.status)}</span></td><td>{row.latency_ms==null?"—":row.latency_ms+" ms"}</td><td>{row.consecutive_failures}</td><td>{dateText(row.last_checked_at)}</td><td>{dateText(row.last_success_at)}</td></tr>)}</tbody></table></div>}
+      {loading?<div className="table-empty">Inapakia proxy pool…</div>:rows.length===0?<div className="table-empty"><b>Hakuna proxy bado</b><span>Upload TXT file ili kuanza.</span></div>:<div className="proxy-table-wrap"><table className="proxy-table"><thead><tr><th>Proxy</th><th>Status</th><th>Latency</th><th>Failures</th><th>Last checked</th><th>Last success</th><th>Action</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.host}:{row.port}</b>{row.failure_reason&&<small>{row.failure_reason}</small>}</td><td><span className={"proxy-status "+row.status}>{label(row.status)}</span></td><td>{row.latency_ms==null?"—":row.latency_ms+" ms"}</td><td>{row.consecutive_failures}</td><td>{dateText(row.last_checked_at)}</td><td>{dateText(row.last_success_at)}</td><td><button className="danger-btn small" disabled={busy||row.status==="removed"} onClick={()=>void removeProxy(row.id)}>Remove</button></td></tr>)}</tbody></table></div>}
     </section>
     <div className="proxy-policy-note"><b>Lifecycle policy</b><span>Scanning hufanyika kila dakika 15. Proxy ikishindwa, inaondolewa mara moja kwenye fallback pool. Ikishindwa mfululizo kwa saa 72, status yake inakuwa Removed. Ikipona kabla ya hapo, inarudi Alive na failure counter inarudi sifuri.</span></div>
   </section>;
