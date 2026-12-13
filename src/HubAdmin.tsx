@@ -146,7 +146,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      const response = await fetch("/api/hub-analytics", {
+      const response = await fetch("/api/telegram-auth?view=analytics", {
         headers: { Authorization: "Bearer " + sessionData.session.access_token },
       });
       const result = await response.json().catch(() => ({}));
