@@ -8,7 +8,7 @@ type HubContent = {
   title: string;
   description: string;
   content_type: "movie" | "file" | "image";
-  content_category?: "movie" | "tv_series" | "game" | "file" | "image";
+  content_category?: "movie" | "tv_series" | "anime" | "game" | "file" | "image";
   sub_category?: string | null;
   is_trending?: boolean;
   hero_banner_text?: string | null;
@@ -84,7 +84,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [contentType, setContentType] = useState<"movie" | "file" | "image">("movie");
-  const [contentCategory, setContentCategory] = useState<"movie" | "tv_series" | "game" | "file" | "image">("movie");
+  const [contentCategory, setContentCategory] = useState<"movie" | "tv_series" | "anime" | "game" | "file" | "image">("movie");
   const [subCategory, setSubCategory] = useState("tanzania_movie");
   const [isTrending, setIsTrending] = useState(false);
   const [heroBannerText, setHeroBannerText] = useState("");
@@ -641,7 +641,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         <form className="hub-form" onSubmit={addContent}>
           <label>Jina la maudhui<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mfano: Movie title au App name" required /></label>
           <label>Aina ya media<select value={contentType} onChange={e => setContentType(e.target.value as "movie" | "file" | "image")}><option value="movie">Video / Movie</option><option value="image">Picha</option><option value="file">File (APK, ZIP, RAR, PDF, EXE...)</option></select></label>
-          <label>Kundi kuu<select value={contentCategory} onChange={e => { const value = e.target.value as typeof contentCategory; setContentCategory(value); setContentType(value === "game" || value === "file" ? "file" : value === "image" ? "image" : "movie"); if (value === "movie") setSubCategory("tanzania_movie"); else if (value === "game") setSubCategory("android_game"); }}><option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="game">Game</option><option value="file">Other file</option><option value="image">Image</option></select></label>
+          <label>Kundi kuu<select value={contentCategory} onChange={e => { const value = e.target.value as typeof contentCategory; setContentCategory(value); setContentType(value === "game" || value === "file" ? "file" : value === "image" ? "image" : "movie"); if (value === "movie") setSubCategory("tanzania_movie"); else if (value === "game") setSubCategory("android_game"); }}><option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="anime">Anime</option><option value="game">Game</option><option value="file">Other file</option><option value="image">Image</option></select></label>
           {contentCategory === "movie" && <label>Aina ya movie<select value={subCategory} onChange={e => setSubCategory(e.target.value)}><option value="tanzania_movie">Tanzania Movie</option><option value="other_movie">Other Movie</option></select></label>}
           {contentCategory === "game" && <label>Aina ya game<select value={subCategory} onChange={e => setSubCategory(e.target.value)}><option value="android_game">Android Game</option><option value="pc_game">PC Game</option></select></label>}
           <label className="wide">Maandishi ya banner (hiari)<input value={heroBannerText} onChange={e => setHeroBannerText(e.target.value)} maxLength={100} placeholder="Mfano: Filamu mpya za wiki hii" /></label>
@@ -663,7 +663,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna movie au file. Ongeza maudhui hapo juu.</div> : <div className="hub-content-grid">
           {items.map(item => <article className="hub-content-card" key={item.id}>
             {item.cover_url ? <img src={item.cover_url} alt="" /> : <div className="hub-cover-placeholder">ETUZA HUB</div>}
-            <div className="hub-card-body"><span className="hub-type">{item.content_category === "tv_series" ? "TV SERIES" : item.content_category === "game" ? (item.sub_category === "pc_game" ? "PC GAME" : "ANDROID GAME") : item.content_category === "movie" ? (item.sub_category === "tanzania_movie" ? "TANZANIA MOVIE" : "OTHER MOVIE") : item.content_type.toUpperCase()}{item.is_trending ? " · TRENDING" : ""}</span><h3>{item.title}</h3><p>{item.description || "Hakuna maelezo."}</p><small>{item.telegram_source_url ? "Telegram import" : item.media_path ? item.file_name || "Uploaded media" : item.media_url ? "External / Telegram link" : "No media link"}</small>
+            <div className="hub-card-body"><span className="hub-type">{item.content_category === "tv_series" ? "TV SERIES" : item.content_category === "anime" ? "ANIME" : item.content_category === "game" ? (item.sub_category === "pc_game" ? "PC GAME" : "ANDROID GAME") : item.content_category === "movie" ? (item.sub_category === "tanzania_movie" ? "TANZANIA MOVIE" : "OTHER MOVIE") : item.content_type.toUpperCase()}{item.is_trending ? " · TRENDING" : ""}</span><h3>{item.title}</h3><p>{item.description || "Hakuna maelezo."}</p><small>{item.telegram_source_url ? "Telegram import" : item.media_path ? item.file_name || "Uploaded media" : item.media_url ? "External / Telegram link" : "No media link"}</small>
               <div className="hub-card-actions"><button className="hub-button secondary" onClick={() => void togglePublished(item)}>{item.is_published ? "Ficha" : "Chapisha"}</button><button className="hub-button danger" onClick={() => void deleteContent(item)} disabled={saving}>Futa</button></div>
             </div>
           </article>)}
