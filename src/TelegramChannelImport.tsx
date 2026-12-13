@@ -49,7 +49,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         const response = await fetch("/api/telegram-channel-import", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token },
-          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Math.min(50, Math.max(1, Number(batchSize) - batchScanned)), offsetId: cursor }),
+          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Math.min(5, Math.max(1, Number(batchSize) - batchScanned)), offsetId: cursor }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Bulk import haikufanikiwa.");
@@ -132,7 +132,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
             Endelea / Resume import yote
           </button>
           {busy && <button className="hub-button secondary" type="button" onClick={() => { stopRef.current = true; }}>Simamisha baada ya kundi hili</button>}
-          <small>Hakuna kikomo cha jumla cha movie 50. 300 ni ukubwa wa kundi moja (API inasoma vipande vya usalama vya hadi posts 50); mfumo utaendelea kurasa zote mpaka mwisho. Ukikatika, bonyeza Resume. Public channel pekee; video hazipakuliwi wala kuhifadhiwa Supabase.</small>
+          <small>Hakuna kikomo cha jumla cha movie 50. 300 ni ukubwa wa kundi moja (API inasoma vipande vidogo vya usalama vya hadi posts 5); mfumo utaendelea kurasa zote mpaka mwisho. Ukikatika, bonyeza Resume. Public channel pekee; video hazipakuliwi wala kuhifadhiwa Supabase.</small>
         </div>
       </form>
       {(totals.pages > 0) && <div className="hub-alert success">Jumla mpaka sasa: {totals.imported} movie zimeingizwa · {totals.duplicates} duplicate · {totals.failed} zimeshindwa · {totals.aiProcessed} zimechambuliwa na AI.</div>}
