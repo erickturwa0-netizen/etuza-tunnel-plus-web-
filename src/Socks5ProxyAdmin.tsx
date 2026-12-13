@@ -53,19 +53,19 @@ export default function Socks5ProxyAdmin(){
     try{
       const text=file?await file.text():pasteText;
       if(text.length>5000000) throw new Error("Orodha imezidi 5 MB. Igawanye katika mafaili madogo.");
-      const lines=text.split(/\\r?\\n/);
+      const lines=text.split(/\r?\n/);
       if(lines.length>10000) throw new Error("Orodha imezidi mistari 10,000 kwa import moja.");
       const chunks:Array<{text:string;startLine:number}>=[];
       let current:string[]=[],size=0,startLine=1;
       lines.forEach((line,index)=>{
         if(line.length>450000) throw new Error("Mstari "+(index+1)+" ni mkubwa kupita kiasi.");
         if(current.length>=1000 || size+line.length+1>450000){
-          chunks.push({text:current.join("\\n"),startLine});
+          chunks.push({text:current.join("\n"),startLine});
           current=[];size=0;startLine=index+1;
         }
         current.push(line);size+=line.length+1;
       });
-      if(current.length) chunks.push({text:current.join("\\n"),startLine});
+      if(current.length) chunks.push({text:current.join("\n"),startLine});
       for(let i=0;i<chunks.length;i++){
         const chunk=chunks[i];
         const data=await request("/api/socks5-proxy-pool",{text:chunk.text,fileName:file?.name||"pasted-proxies.txt"});
