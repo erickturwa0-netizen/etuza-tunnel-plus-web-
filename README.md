@@ -80,7 +80,7 @@ External Telegram links may not support direct playback or seeking. For reliable
 
 The admin console includes a **SOCKS5 Proxy Pool** page. Admins upload a TXT file with one proxy per line (host:port, socks5://host:port, or socks5://username:password@host:port). The server validates, normalizes, deduplicates, encrypts credentials with AES-256-GCM, and tests proxies using a SOCKS5 CONNECT followed by a verified TLS/HTTPS request to example.com:443.
 
-Only proxies that pass the complete test are returned by the authenticated GET /api/socks5-proxy-pool app endpoint. Failed proxies are immediately excluded from the app pool. Vercel Cron runs /api/socks5-proxy-scan every 15 minutes; a proxy that remains continuously unhealthy for 72 hours is marked removed. A successful scan resets the failure streak.
+Only proxies that pass the complete test are returned by the authenticated GET /api/socks5-proxy-pool app endpoint. Failed proxies are immediately excluded from the app pool. The scan endpoint is designed to be triggered by Supabase Cron every 15 minutes (using pg_cron + pg_net and a secret stored in Supabase Vault). The scheduler extensions are enabled; the recurring job itself still needs approval before activation. A proxy that remains continuously unhealthy for 72 hours is marked removed. A successful scan resets the failure streak.
 
 ### Additional server-only environment variables
 
