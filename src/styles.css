@@ -582,3 +582,9 @@ button, .primary-btn, .secondary-btn, .danger-btn {
 .proxy-policy-note b { color:#e4edf7; font-size:13px; }
 .proxy-policy-note span { color:#94a8bd; font-size:12px; line-height:1.6; }
 @media(max-width:720px) { .proxy-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .proxy-upload-row { align-items:stretch; flex-direction:column; } .proxy-upload-row input { width:100%; min-width:0; } }
+
+.proxy-paste-block { display:flex; flex-direction:column; gap:8px; }
+.proxy-paste-block label { color:#cbd8e8; font-size:12px; font-weight:700; }
+.proxy-paste-area { width:100%; min-height:190px; resize:vertical; box-sizing:border-box; border:1px solid #30445e; border-radius:11px; background:#091626; color:#dce8f5; padding:13px; font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; outline:none; }
+.proxy-paste-area:focus { border-color:#38bdf8; box-shadow:0 0 0 2px rgba(56,189,248,.12); }
+.proxy-paste-area::placeholder { color:#647b95; }
