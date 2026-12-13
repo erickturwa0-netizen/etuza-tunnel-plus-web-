@@ -218,7 +218,7 @@ tr:hover td { background: rgba(137,168,211,.025); }
   .login-card h2 { font-size: 29px; }
   .sidebar { position: fixed; inset: auto 0 0; width: 100%; height: 66px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); background: rgba(10,21,36,.96); backdrop-filter: blur(16px); }
   .side-brand, .side-caption, .sidebar-bottom { display: none; }
-  .nav-list { height: 100%; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+  .nav-list { height: 100%; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
   .nav-item { min-width: 0; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 1px; font-size: 8px; white-space: nowrap; }
   .nav-item .icon { width: 17px; height: 17px; }
   .nav-count { display: none; }
@@ -450,7 +450,7 @@ button, .primary-btn, .secondary-btn, .danger-btn {
     background: #0a1525 !important;
     border-top: 1px solid rgba(165,186,218,.16) !important;
   }
-  .nav-list { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .nav-list { width: 100%; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; }
   .nav-item { min-width: 0; }
 }
 
@@ -504,7 +504,7 @@ button, .primary-btn, .secondary-btn, .danger-btn {
   .access-code-row { align-items:flex-start; }
   .access-code-row b { font-size:10px; }
   .access-code-row span { font-size:9px; }
-  .nav-list { grid-template-columns:repeat(5,minmax(0,1fr)) !important; }
+  .nav-list { grid-template-columns:repeat(6, minmax(0, 1fr)) !important; }
   .nav-item { justify-content:center; padding:9px 3px; gap:4px; flex-direction:column; font-size:8px; text-align:center; }
   .nav-count { display:none; }
 }
