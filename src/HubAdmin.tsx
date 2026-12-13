@@ -111,6 +111,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramPassword, setTelegramPassword] = useState("");
   const [telegramPostUrl, setTelegramPostUrl] = useState("");
   const [telegramPostTitle, setTelegramPostTitle] = useState("");
+  const [telegramPostCategory, setTelegramPostCategory] = useState<"movie" | "tv_series" | "anime">("movie");
   const [telegramPostCover, setTelegramPostCover] = useState<File | null>(null);
   const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
@@ -312,13 +313,14 @@ export default function HubAdmin({ userId }: { userId: string }) {
       const result = await telegramRequest({
         link: telegramPostUrl.trim(),
         title: telegramPostTitle.trim(),
+        category: telegramPostCategory,
         coverUrl,
       }, "/api/telegram-import");
-      setTelegramPostUrl(""); setTelegramPostTitle(""); setTelegramPostCover(null);
+      setTelegramPostUrl(""); setTelegramPostTitle(""); setTelegramPostCategory("movie"); setTelegramPostCover(null);
       const coverInput = document.getElementById("hub-telegram-cover") as HTMLInputElement | null;
       if (coverInput) coverInput.value = "";
       const typeLabel = result.type === "movie" ? "video" : result.type === "image" ? "picha" : "file";
-      setNotice("Link ya Telegram imehifadhiwa: " + result.title + " (" + typeLabel + "). Media yenyewe imebaki Telegram.");
+      setNotice("Telegram imehifadhiwa: " + result.title + " (" + typeLabel + "). " + (result.coverSource ? "Cover: " + result.coverSource + "." : "Cover haikupatikana; unaweza kupakia mwenyewe.") + " Media yenyewe imebaki Telegram.");
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Imeshindikana kuhifadhi Telegram link.");
@@ -613,6 +615,11 @@ export default function HubAdmin({ userId }: { userId: string }) {
             </label>
             <label className="wide">Jina la maudhui (hiari)
               <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
+            </label>
+            <label>Aina ya maudhui
+              <select value={telegramPostCategory} onChange={e => setTelegramPostCategory(e.target.value as typeof telegramPostCategory)}>
+                <option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="anime">Anime</option>
+              </select>
             </label>
             <label className="wide">Cover image (hiari — picha ya cover pekee ndiyo inapakiwa)
               <input id="hub-telegram-cover" type="file" accept="image/*" onChange={e => setTelegramPostCover(e.target.files?.[0] || null)} />
