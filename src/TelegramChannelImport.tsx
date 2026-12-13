@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 
 type Props = { onImported: () => Promise<void> | void };
@@ -14,7 +15,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [error, setError] = useState("");
   const [results, setResults] = useState<Array<{title:string;status:string;coverFound?:boolean}>>([]);
 
-  async function runImport(event?: React.FormEvent<HTMLFormElement>) {
+  async function runImport(event?: FormEvent<HTMLFormElement>, fromBeginning = false) {
     event?.preventDefault();
     if (!supabase || !channelUrl.trim()) return;
     setBusy(true); setError(""); setSummary("");
@@ -24,7 +25,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       const response = await fetch("/api/telegram-channel-import", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token },
-        body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Number(batchSize), offsetId }),
+        body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Number(batchSize), offsetId: fromBeginning ? 0 : offsetId }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Bulk import haikufanikiwa.");
@@ -45,7 +46,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       </div>
       {error && <div className="hub-alert error">{error}<button type="button" onClick={() => setError("")}>×</button></div>}
       {summary && <div className="hub-alert success">{summary}</div>}
-      <form className="hub-form" onSubmit={runImport}>
+      <form className="hub-form" onSubmit={event => void runImport(event, true)}>
         <label className="wide">Telegram public channel link
           <input type="url" value={channelUrl} onChange={e => { setChannelUrl(e.target.value); setOffsetId(0); setHasMore(false); }} placeholder="https://t.me/channelname" required />
         </label>
@@ -61,7 +62,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         </label>
         <div className="hub-form-actions">
           <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim()}>
-            {busy ? "Inachunguza channel..." : offsetId ? "Anza upya import" : "＋ Anza import ya channel"}
+            {busy ? "Inachunguza channel..." : "＋ Anza / Anza upya import ya channel"}
           </button>
           <button className="hub-button secondary" type="button" onClick={() => void runImport()} disabled={busy || !hasMore}>
             {busy ? "Inasoma..." : "Ingiza posts zinazofuata"}
