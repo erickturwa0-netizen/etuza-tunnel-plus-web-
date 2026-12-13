@@ -3,6 +3,7 @@ import { createDecipheriv } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
+import { findCover } from "../lib/cover-sources.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -103,8 +104,10 @@ export default async function handler(req, res) {
   const parsed = parseTelegramPost(body.link);
   if (!parsed) return reply(res, 400, { error: "Weka public Telegram post link, mfano https://t.me/channel/123." });
   const titleOverride = String(body.title || "").trim().slice(0, 160);
-  const coverUrl = typeof body.coverUrl === "string" && /^https:\/\/[^ ]+/i.test(body.coverUrl)
+  let coverUrl = typeof body.coverUrl === "string" && /^https:\/\/[^ ]+/i.test(body.coverUrl)
     ? body.coverUrl.slice(0, 2048) : null;
+  const requestedCategory = ["movie", "tv_series", "anime"].includes(String(body.category || ""))
+    ? String(body.category) : "movie";
 
   let client;
   try {
@@ -148,10 +151,21 @@ export default async function handler(req, res) {
     const fallbackTitle = details.fileName ? details.fileName.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") : "Telegram post " + message.id;
     const derivedTitle = (caption.split("\n").find(line => line.trim()) || fallbackTitle).slice(0, 160);
     const title = titleOverride || derivedTitle;
+    let coverSource = coverUrl ? "Manual upload" : null;
+    if (!coverUrl && details.type === "movie") {
+      try {
+        const automaticCover = await findCover(title, requestedCategory);
+        if (automaticCover?.posterUrl) {
+          coverUrl = automaticCover.posterUrl;
+          coverSource = automaticCover.source;
+        }
+      } catch { /* A missing external cover must not block Telegram import. */ }
+    }
     const { data: inserted, error: insertError } = await auth.client.from("hub_content").insert({
       title,
       description: caption,
       content_type: details.type,
+      content_category: details.type === "movie" ? requestedCategory : details.type,
       cover_url: coverUrl,
       media_url: null,
       download_url: null,
@@ -177,6 +191,7 @@ export default async function handler(req, res) {
       telegramPostUrl: parsed.url,
       widgetPost: parsed.widgetPost,
       coverUrl,
+      coverSource,
       message: "Link na taarifa za post zimehifadhiwa. Video/file yenyewe imebaki Telegram.",
     });
   } catch (error) {
