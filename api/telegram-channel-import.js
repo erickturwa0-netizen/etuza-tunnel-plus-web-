@@ -328,6 +328,7 @@ export default async function handler(req, res) {
       duplicates,
       failed,
       aiEnhanced: ai.used,
+      aiProcessed: ai.processed,
       aiWarning: ai.error,
       hasMore,
       nextOffsetId: hasMore ? lastMessageId : null,
