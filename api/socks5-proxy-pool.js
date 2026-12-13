@@ -22,6 +22,13 @@ export default async function handler(req,res){
   if(req.method==="POST"){
     if(!isAdmin) return reply(res,403,{error:"Admin access required"});
     const action=String(req.body?.action||"");
+    if(action==="remove"){
+      const id=String(req.body?.id||"");
+      if(!/^[0-9a-f-]{36}$/i.test(id)) return reply(res,400,{error:"Proxy ID si sahihi"});
+      const {error}=await db.from("socks5_proxy_pool").update({status:"removed",updated_at:new Date().toISOString(),failure_reason:"Removed manually by admin"}).eq("id",id);
+      if(error) return reply(res,500,{error:"Could not remove proxy"});
+      return reply(res,200,{removed:true});
+    }
     if(action==="rescan"){
       try { const result=await scanPending(100); return reply(res,200,result); }
       catch { return reply(res,500,{error:"Proxy scan failed"}); }
