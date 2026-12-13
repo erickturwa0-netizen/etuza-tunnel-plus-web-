@@ -9,9 +9,12 @@ export default async function handler(req,res){
   const db=supabaseAdmin();
   if(req.method==="GET"){
     if(isAdmin && req.query?.admin==="1"){
-      const {data,error}=await db.from("socks5_proxy_pool").select("id,host,port,status,latency_ms,last_checked_at,last_success_at,first_failed_at,consecutive_failures,failure_reason,created_at").order("created_at",{ascending:false}).limit(1000);
+      const offsetValue=Number(req.query?.offset||0);
+      const offset=Number.isSafeInteger(offsetValue)?Math.max(0,Math.min(offsetValue,10000000)):0;
+      const {data,error,count}=await db.from("socks5_proxy_pool").select("id,host,port,status,latency_ms,last_checked_at,last_success_at,first_failed_at,consecutive_failures,failure_reason,created_at",{count:"exact"}).order("created_at",{ascending:false}).range(offset,offset+999);
       if(error) return reply(res,500,{error:"Could not load proxy pool"});
-      return reply(res,200,{items:data||[]});
+      const items=data||[];
+      return reply(res,200,{items,total:count||0,offset,hasMore:offset+items.length<(count||0)});
     }
     const {data,error}=await db.from("socks5_proxy_pool").select("id,host,port,username_enc,password_enc,latency_ms").eq("status","alive").order("latency_ms",{ascending:true}).limit(100);
     if(error) return reply(res,503,{error:"Proxy pool is unavailable"});
