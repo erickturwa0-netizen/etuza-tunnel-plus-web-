@@ -8,7 +8,7 @@ function reply(res, status, body) {
 }
 
 async function getAdmin(req) {
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!match) return { error: "Sign in required", status: 401 };
   const url = process.env.VITE_SUPABASE_URL;
   const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
