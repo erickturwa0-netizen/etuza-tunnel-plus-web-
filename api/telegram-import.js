@@ -76,6 +76,40 @@ function classifyMessage(message) {
   return null;
 }
 
+async function fetchTelegramCoverImage(parsed) {
+  const embedUrl = "https://t.me/" + parsed.widgetPost + "?embed=1&mode=tme";
+  const page = await fetch(embedUrl, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; ETUZA-HUB/1.0)", "Accept": "text/html" },
+    redirect: "follow",
+  });
+  if (!page.ok) throw new Error("Telegram cover post haijafunguka. Hakikisha ni public post yenye picha.");
+  const html = await page.text();
+  const tags = html.match(/<meta\\b[^>]*>/gi) || [];
+  let imageUrl = "";
+  for (const tag of tags) {
+    if (!/(?:property|name)=["'](?:og:image|twitter:image)["']/i.test(tag)) continue;
+    imageUrl = tag.match(/content=["']([^"']+)["']/i)?.[1] || "";
+    if (imageUrl) break;
+  }
+  if (!imageUrl) throw new Error("Telegram post hii haina picha ya cover inayoweza kuchukuliwa.");
+  let image;
+  try { image = new URL(imageUrl, "https://t.me"); } catch { throw new Error("Telegram imerudisha image URL isiyo sahihi."); }
+  const allowedHost = /(^|\\.)(telesco\\.pe|telegram\\.org|telegram-cdn\\.org|cdn-telegram\\.org)$/i;
+  if (image.protocol !== "https:" || !allowedHost.test(image.hostname)) throw new Error("Chanzo cha picha ya Telegram hakijathibitishwa.");
+  const response = await fetch(image.toString(), { redirect: "follow" });
+  if (!response.ok) throw new Error("Imeshindikana kupakua cover kutoka Telegram.");
+  let finalUrl;
+  try { finalUrl = new URL(response.url); } catch { throw new Error("Image URL ya Telegram si sahihi."); }
+  if (finalUrl.protocol !== "https:" || !allowedHost.test(finalUrl.hostname)) throw new Error("Telegram image redirect haijaruhusiwa.");
+  const contentType = String(response.headers.get("content-type") || "").split(";")[0].toLowerCase();
+  if (!contentType.startsWith("image/")) throw new Error("Telegram post haikurudisha picha.");
+  const declaredSize = Number(response.headers.get("content-length") || 0);
+  if (declaredSize > 8 * 1024 * 1024) throw new Error("Cover imezidi ukubwa wa 8 MB.");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new Error("Cover haipo au imezidi ukubwa wa 8 MB.");
+  return { bytes, contentType };
+}
+
 function safeTelegramError(error) {
   const value = String(error?.errorMessage || error?.message || "");
   if (/FLOOD_WAIT_(\d+)/i.test(value)) {
@@ -106,6 +140,8 @@ export default async function handler(req, res) {
   const titleOverride = String(body.title || "").trim().slice(0, 160);
   let coverUrl = typeof body.coverUrl === "string" && /^https:\/\/[^ ]+/i.test(body.coverUrl)
     ? body.coverUrl.slice(0, 2048) : null;
+  const coverPost = body.coverPostLink ? parseTelegramPost(body.coverPostLink) : null;
+  if (body.coverPostLink && !coverPost) return reply(res, 400, { error: "Weka public Telegram cover post link sahihi, mfano https://t.me/channel/456." });
   const requestedCategory = ["movie", "tv_series", "anime"].includes(String(body.category || ""))
     ? String(body.category) : "movie";
 
@@ -152,6 +188,18 @@ export default async function handler(req, res) {
     const derivedTitle = (caption.split("\n").find(line => line.trim()) || fallbackTitle).slice(0, 160);
     const title = titleOverride || derivedTitle;
     let coverSource = coverUrl ? "Manual upload" : null;
+    if (coverPost) {
+      const fetchedCover = await fetchTelegramCoverImage(coverPost);
+      const extension = fetchedCover.contentType === "image/png" ? "png" : fetchedCover.contentType === "image/webp" ? "webp" : fetchedCover.contentType === "image/gif" ? "gif" : "jpg";
+      const storagePath = "covers/telegram-" + crypto.randomUUID() + "." + extension;
+      const { error: storageError } = await auth.client.storage.from("hub-covers").upload(storagePath, fetchedCover.bytes, {
+        contentType: fetchedCover.contentType,
+        upsert: false,
+      });
+      if (storageError) throw new Error("Cover ya Telegram haijahifadhiwa: " + storageError.message);
+      coverUrl = auth.client.storage.from("hub-covers").getPublicUrl(storagePath).data.publicUrl;
+      coverSource = "Telegram post";
+    }
     if (!coverUrl && details.type === "movie") {
       try {
         const automaticCover = await findCover(title, requestedCategory);
