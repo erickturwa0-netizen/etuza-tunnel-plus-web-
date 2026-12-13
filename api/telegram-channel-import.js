@@ -64,7 +64,7 @@ function classifyVideo(message) {
 
 function safeError(error) {
   const value = String(error?.errorMessage || error?.message || "");
-  const flood = value.match(/FLOOD_WAIT_(\\d+)/i);
+  const flood = value.match(/FLOOD_WAIT_(\d+)/i);
   if (flood) return "Telegram imeweka kikomo cha maombi. Subiri sekunde " + flood[1] + " kisha ujaribu tena.";
   if (/CHANNEL_PRIVATE|CHAT_FORBIDDEN|CHANNEL_INVALID|USERNAME_NOT_OCCUPIED/i.test(value)) return "Channel haipatikani kwa akaunti hii. Hakikisha ni public na akaunti ya Telegram imeunganishwa.";
   if (/AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_DUPLICATED/i.test(value)) return "Telegram session imeisha. Unganisha tena Telegram kwenye Admin Panel.";
