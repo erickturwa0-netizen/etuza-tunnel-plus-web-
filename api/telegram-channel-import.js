@@ -138,7 +138,7 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
     }));
     const prompt = [
       "You are ETUZA HUB's professional movie metadata editor and translator.",
-      "Analyze each Telegram video post and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
+      "Analyze each Telegram video post and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"imdb_id\":string|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
       "LANGUAGE RULE: Write the movie title and every description/caption in natural, correct English. If the source caption is Swahili or any other language, translate its useful meaning into English. Never copy non-English promotional captions into the catalogue.",
       "TITLE RULE: The title field must contain ONLY the official English/international movie name. Do not include channel names, adverts, emojis, hashtags, quality/resolution, codec, file extension, franchise labels, season/episode/part labels, or extra commentary. Return the release year separately as year. The app will display the final title as Movie Name (YYYY) when a reliable year is known; otherwise display only the name.",
       "YEAR RULE: Find the original release year from reliable evidence. Never guess or invent a year. If uncertain, use null and set needs_review=true.",
@@ -176,6 +176,7 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
           continue;
         }
         const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
+        movie.imdbId = /^tt\\d{7,9}$/i.test(String(item.imdb_id || "")) ? String(item.imdb_id) : "";
         const year = Number(item.year);
         const cleanName = item.title.trim().replace(/\s+/g, " ").replace(/\s*\(?(?:18|19|20|21)\d{2}\)?\s*$/, "").trim().slice(0, 140);
         const validYear = Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2;
@@ -275,7 +276,7 @@ export default async function handler(req, res) {
     const coverWorkers = Array.from({ length: Math.min(3, videos.length) }, async () => {
       while (coverCursor < videos.length) {
         const index = coverCursor++;
-        try { videos[index].coverUrl = (await findCover(videos[index].title, videos[index].category))?.posterUrl || null; }
+        try { videos[index].coverUrl = (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || null; }
         catch { videos[index].coverUrl = null; }
       }
     });
