@@ -124,6 +124,36 @@ export default async function handler(req, res) {
     return reply(res, 503, { error: "Telegram settings hazipatikani kwa sasa." });
   }
 
+
+  if (req.method === "GET" && String(req.query?.view || "") === "analytics") {
+    const url = process.env.VITE_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !serviceKey) return reply(res, 503, { error: "Supabase server configuration is missing" });
+    const db = createClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    try {
+      const [eventsResult, streamsResult, downloadsResult] = await Promise.all([
+        db.from("hub_media_events")
+          .select("id,content_id,content_title,device_id,device_label,action,occurred_at,last_seen_at")
+          .order("occurred_at", { ascending: false }).limit(300),
+        db.from("hub_media_events").select("id", { count: "exact", head: true }).eq("action", "stream"),
+        db.from("hub_media_events").select("id", { count: "exact", head: true }).eq("action", "download"),
+      ]);
+      if (eventsResult.error || streamsResult.error || downloadsResult.error) {
+        console.error("[hub-analytics] query_failed", eventsResult.error?.message, streamsResult.error?.message, downloadsResult.error?.message);
+        return reply(res, 503, { error: "Imeshindikana kusoma takwimu za streaming na download." });
+      }
+      return reply(res, 200, {
+        events: eventsResult.data || [],
+        totals: { streams: streamsResult.count || 0, downloads: downloadsResult.count || 0 },
+      });
+    } catch (error) {
+      console.error("[hub-analytics] request_failed", error?.message || error);
+      return reply(res, 500, { error: "Analytics haipatikani kwa sasa." });
+    }
+  }
+
   if (req.method === "GET") {
     return reply(res, 200, {
       configured: Boolean(row?.api_id_enc && row?.api_hash_enc),
