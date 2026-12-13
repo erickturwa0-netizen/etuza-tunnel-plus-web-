@@ -81,20 +81,6 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [contentType, setContentType] = useState<"movie" | "file" | "image">("movie");
-  const [contentCategory, setContentCategory] = useState<"movie" | "tv_series" | "anime" | "game" | "file" | "image">("movie");
-  const [subCategory, setSubCategory] = useState("tanzania_movie");
-  const [isTrending, setIsTrending] = useState(false);
-  const [heroBannerText, setHeroBannerText] = useState("");
-  const [coverResults, setCoverResults] = useState<Array<{id:string|number;mediaType:string;title:string;overview:string;releaseDate:string;posterUrl:string;source:string}>>([]);
-  const [selectedCover, setSelectedCover] = useState<{id:string|number;mediaType:string;title:string;posterUrl:string;overview:string;source:string} | null>(null);
-  const [coverSearchBusy, setCoverSearchBusy] = useState(false);
-  const [mediaUrl, setMediaUrl] = useState("");
-  const [downloadUrl, setDownloadUrl] = useState("");
-  const [coverFile, setCoverFile] = useState<File | null>(null);
-  const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [duration, setDuration] = useState("604800");
   const [customDays, setCustomDays] = useState("7");
   const [deviceLimit, setDeviceLimit] = useState("1");
@@ -381,81 +367,6 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
 
-  async function searchCovers() {
-    const query = title.trim();
-    if (query.length < 2) { setError("Andika jina la movie au tamthilia kwanza."); return; }
-    if (!supabase) return;
-    setCoverSearchBusy(true); setError(""); setCoverResults([]); setSelectedCover(null);
-    try {
-      const { data, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      const response = await fetch("/api/cover-search?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(contentCategory), {
-        headers: { Authorization: "Bearer " + data.session.access_token },
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Cover search haikufanikiwa.");
-      setCoverResults(result.results || []);
-      if (!result.results?.length) setNotice("Hakuna cover iliyopatikana kwenye iTunes, Wikipedia, Cinemeta, TVmaze au Jikan. Unaweza kupakia cover mwenyewe.");
-      else setNotice("Cover zimepatikana kutoka: " + [...new Set((result.results || []).map((item: {source:string}) => item.source))].join(", "));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Imeshindikana kutafuta cover.");
-    } finally { setCoverSearchBusy(false); }
-  }
-
-  async function addContent(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!supabase) return;
-    if (!title.trim()) { setError("Weka jina la maudhui."); return; }
-    if (!mediaFile && !mediaUrl.trim()) { setError("Pakia file au weka link ya Telegram/stream."); return; }
-    setSaving(true); setError(""); setNotice("");
-    let coverUrl: string | null = selectedCover?.posterUrl || null;
-    let mediaPath: string | null = null;
-    try {
-      if (coverFile) {
-        const path = "covers/" + crypto.randomUUID() + "-" + coverFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const { error: uploadError } = await supabase.storage.from("hub-covers").upload(path, coverFile, { contentType: coverFile.type || "image/jpeg", upsert: false });
-        if (uploadError) throw uploadError;
-        coverUrl = supabase.storage.from("hub-covers").getPublicUrl(path).data.publicUrl;
-      }
-      if (mediaFile) {
-        const path = "media/" + crypto.randomUUID() + "-" + mediaFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const { error: uploadError } = await supabase.storage.from("hub-media").upload(path, mediaFile, { contentType: mediaFile.type || "application/octet-stream", upsert: false });
-        if (uploadError) throw uploadError;
-        mediaPath = path;
-      }
-      const { error: insertError } = await supabase.from("hub_content").insert({
-        title: title.trim(),
-        description: description.trim(),
-        content_type: contentType,
-        content_category: contentCategory,
-        sub_category: ["movie","game"].includes(contentCategory) ? subCategory : null,
-        is_trending: isTrending,
-        hero_banner_text: heroBannerText.trim() || null,
-        cover_url: coverUrl,
-        media_url: mediaUrl.trim() || null,
-        download_url: downloadUrl.trim() || null,
-        media_path: mediaPath,
-        mime_type: mediaFile?.type || null,
-        file_name: mediaFile?.name || null,
-        is_published: true,
-        created_by: userId,
-      });
-      if (insertError) throw insertError;
-      setTitle(""); setDescription(""); setMediaUrl(""); setDownloadUrl("");
-      setContentCategory("movie"); setSubCategory("tanzania_movie"); setIsTrending(false); setHeroBannerText("");
-      setSelectedCover(null); setCoverResults([]);
-      setCoverFile(null); setMediaFile(null);
-      const coverInput = document.getElementById("hub-cover-file") as HTMLInputElement | null;
-      const mediaInput = document.getElementById("hub-media-file") as HTMLInputElement | null;
-      if (coverInput) coverInput.value = "";
-      if (mediaInput) mediaInput.value = "";
-      setNotice("Maudhui yameongezwa kwenye ETUZA HUB.");
-      await refresh();
-    } catch (e) {
-      setError("Imeshindikana kuhifadhi maudhui: " + (e instanceof Error ? e.message : "Unknown error"));
-    } finally { setSaving(false); }
-  }
-
   async function deleteContent(item: HubContent) {
     if (!supabase || !window.confirm("Futa " + item.title + " kwenye ETUZA HUB?")) return;
     setSaving(true);
@@ -691,30 +602,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
       </section>
 
       <section className="hub-panel">
-        <div className="hub-section-title"><div><h2>Ongeza movie au file</h2><p>Unaweza kupakia file manually au kutumia direct media URL. Kwa Telegram post tumia sehemu ya Import Telegram hapo juu.</p></div></div>
-        <form className="hub-form" onSubmit={addContent}>
-          <label>Jina la maudhui<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mfano: Movie title au App name" required /></label>
-          <label>Aina ya media<select value={contentType} onChange={e => setContentType(e.target.value as "movie" | "file" | "image")}><option value="movie">Video / Movie</option><option value="image">Picha</option><option value="file">File (APK, ZIP, RAR, PDF, EXE...)</option></select></label>
-          <label>Kundi kuu<select value={contentCategory} onChange={e => { const value = e.target.value as typeof contentCategory; setContentCategory(value); setContentType(value === "game" || value === "file" ? "file" : value === "image" ? "image" : "movie"); if (value === "movie") setSubCategory("tanzania_movie"); else if (value === "game") setSubCategory("android_game"); }}><option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="anime">Anime</option><option value="game">Game</option><option value="file">Other file</option><option value="image">Image</option></select></label>
-          {contentCategory === "movie" && <label>Aina ya movie<select value={subCategory} onChange={e => setSubCategory(e.target.value)}><option value="tanzania_movie">Tanzania Movie</option><option value="other_movie">Other Movie</option></select></label>}
-          {contentCategory === "game" && <label>Aina ya game<select value={subCategory} onChange={e => setSubCategory(e.target.value)}><option value="android_game">Android Game</option><option value="pc_game">PC Game</option></select></label>}
-          <label className="wide">Maandishi ya banner (hiari)<input value={heroBannerText} onChange={e => setHeroBannerText(e.target.value)} maxLength={100} placeholder="Mfano: Filamu mpya za wiki hii" /></label>
-          <label className="wide" style={{ display: "flex", alignItems: "center", gap: 10 }}><input type="checkbox" checked={isTrending} onChange={e => setIsTrending(e.target.checked)} /> Weka kwenye Trending</label>
-          <label className="wide">Maelezo<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Maelezo mafupi ya maudhui..." rows={3} /></label>
-          <label className="wide">Tafuta cover kwa jina (APIs za bure)<div style={{ display: "flex", gap: 8 }}><button className="hub-button secondary" type="button" onClick={() => void searchCovers()} disabled={coverSearchBusy || title.trim().length < 2}>{coverSearchBusy ? "Inatafuta..." : "Tafuta cover"}</button><small>Mfumo hutafuta cover kupitia iTunes, Wikipedia, Cinemeta, TVmaze na Jikan bila API key.</small></div></label>
-          {coverResults.length > 0 && <div className="hub-content-grid wide">{coverResults.map(result => <button type="button" key={String(result.id) + result.mediaType + result.source} className="hub-content-card" onClick={() => { setSelectedCover(result); setCoverFile(null); setNotice("Cover imechaguliwa: " + result.title + " · " + result.source); }} style={{ border: selectedCover?.id === result.id && selectedCover?.source === result.source ? "2px solid #16c784" : undefined, textAlign: "left" }}><img src={result.posterUrl} alt="" /><div className="hub-card-body"><strong>{result.title}</strong><small>{result.mediaType === "tv" ? "TV Series" : result.mediaType === "anime" ? "Anime" : "Movie"} · {result.source} · {result.releaseDate}</small></div></button>)}</div>}
-          {selectedCover && <p className="hub-telegram-hint">Cover iliyochaguliwa: {selectedCover.title}. Unaweza bado kupakia cover yako mwenyewe.</p>}
-          <label>Cover image (hiari)<input id="hub-cover-file" type="file" accept="image/*" onChange={e => { setCoverFile(e.target.files?.[0] || null); if (e.target.files?.[0]) setSelectedCover(null); }} /></label>
-          <label>Upload movie/file<input id="hub-media-file" type="file" onChange={e => setMediaFile(e.target.files?.[0] || null)} /><small>Faili kubwa zinaweza kuwa na kikomo kulingana na mpango wa Storage. Kwa kubwa tumia link ya host.</small></label>
-          <label className="wide">Telegram / external media URL<input type="url" value={mediaUrl} onChange={e => setMediaUrl(e.target.value)} placeholder="https://host.example/video.mp4" /></label>
-          <label className="wide">Download URL (hiari)<input type="url" value={downloadUrl} onChange={e => setDownloadUrl(e.target.value)} placeholder="https://..." /></label>
-          <div className="hub-form-actions"><button className="hub-button primary" type="submit" disabled={saving}>{saving ? "Inahifadhi..." : "＋ Hifadhi maudhui"}</button></div>
-        </form>
-      </section>
-
-      <section className="hub-panel">
         <div className="hub-section-title"><div><h2>Maudhui yaliyopo</h2><p>Admin pekee anaweza kuongeza, kuficha, au kufuta maudhui.</p></div><span className="hub-count">{items.length} items</span></div>
-        {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna movie au file. Ongeza maudhui hapo juu.</div> : <div className="hub-content-grid">
+        {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna maudhui. Tumia Import Telegram post hapo juu kuongeza maudhui.</div> : <div className="hub-content-grid">
           {items.map(item => <article className="hub-content-card" key={item.id}>
             {item.cover_url ? <img src={item.cover_url} alt="" /> : <div className="hub-cover-placeholder">ETUZA HUB</div>}
             <div className="hub-card-body"><span className="hub-type">{item.content_category === "tv_series" ? "TV SERIES" : item.content_category === "anime" ? "ANIME" : item.content_category === "game" ? (item.sub_category === "pc_game" ? "PC GAME" : "ANDROID GAME") : item.content_category === "movie" ? (item.sub_category === "tanzania_movie" ? "TANZANIA MOVIE" : "OTHER MOVIE") : item.content_type.toUpperCase()}{item.is_trending ? " · TRENDING" : ""}</span><h3>{item.title}</h3><p>{item.description || "Hakuna maelezo."}</p><small>{item.telegram_source_url ? "Telegram import" : item.media_path ? item.file_name || "Uploaded media" : item.media_url ? "External / Telegram link" : "No media link"}</small>
