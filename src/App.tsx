@@ -4,8 +4,9 @@ import type { Session, User } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import HubAdmin from "./HubAdmin";
 import AiAdmin from "./AiAdmin";
+import Socks5ProxyAdmin from "./Socks5ProxyAdmin";
 
-type View = "overview" | "servers" | "sessions" | "access" | "hub" | "ai";
+type View = "overview" | "servers" | "sessions" | "access" | "proxies" | "hub" | "ai";
 type Profile = {
   id: string;
   name: string;
@@ -531,6 +532,7 @@ export default function App() {
           <button className={view === "servers" ? "nav-item active" : "nav-item"} onClick={() => setView("servers")}><Icon name="server" /> Server profiles <span className="nav-count">{profiles.length}</span></button>
           <button className={view === "sessions" ? "nav-item active" : "nav-item"} onClick={() => setView("sessions")}><Icon name="device" /> Connected devices <span className="nav-count">{activeSessions.length}</span></button>
           <button className={view === "access" ? "nav-item active" : "nav-item"} onClick={() => setView("access")}><Icon name="lock" /> Access control</button>
+          <button className={view === "proxies" ? "nav-item active" : "nav-item"} onClick={() => setView("proxies")}><Icon name="network" /> SOCKS5 Proxy Pool</button>
           <button className={view === "hub" ? "nav-item active" : "nav-item"} onClick={() => setView("hub")}><Icon name="film" /> ETUZA HUB</button>
           <button className={view === "ai" ? "nav-item active" : "nav-item"} onClick={() => setView("ai")}><Icon name="ai" /> ETUZA AI</button>
         </nav>
@@ -543,7 +545,7 @@ export default function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : view === "hub" ? "ETUZA HUB" : "ETUZA AI"}</div>
+          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : view === "proxies" ? "SOCKS5 Proxy Pool" : view === "hub" ? "ETUZA HUB" : "ETUZA AI"}</div>
           <div className="top-actions">
             <button className="icon-btn" onClick={() => void loadData()} title="Refresh data" disabled={loadingData}><Icon name="refresh" /></button>
             <div className="user-chip"><div className="avatar">EA</div><div><b>ETUZA ADMIN</b><span>{user.email}</span></div><i className="online-dot" /></div>
@@ -645,6 +647,7 @@ export default function App() {
               <section className="panel"><div className="panel-head"><div><h2>Device activity</h2><p>Orodha ya sessions 50 za mwisho</p></div></div><SessionTable sessions={sessions} profiles={profiles} /></section>
             </>
           )}
+          {view === "proxies" && <Socks5ProxyAdmin />}
           {view === "hub" && <HubAdmin userId={user.id} />}
           {view === "ai" && <AiAdmin user={user} />}
         </div>
