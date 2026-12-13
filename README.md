@@ -74,3 +74,18 @@ The Android app calls the Supabase Edge Function `hub-api`:
 The HUB API is independent of the VPN app endpoints. Admin access uses the existing Supabase Auth session and the existing `app_metadata.role = admin` authorization claim. Do not put the Supabase service-role key in the browser or Android app.
 
 External Telegram links may not support direct playback or seeking. For reliable seeking, use a direct media source or a suitable authorized streaming proxy. Large uploads may be limited by the Supabase Storage plan.
+
+
+## SOCKS5 Proxy Pool
+
+The admin console includes a **SOCKS5 Proxy Pool** page. Admins upload a TXT file with one proxy per line (host:port, socks5://host:port, or socks5://username:password@host:port). The server validates, normalizes, deduplicates, encrypts credentials with AES-256-GCM, and tests proxies using a SOCKS5 CONNECT followed by a verified TLS/HTTPS request to example.com:443.
+
+Only proxies that pass the complete test are returned by the authenticated GET /api/socks5-proxy-pool app endpoint. Failed proxies are immediately excluded from the app pool. Vercel Cron runs /api/socks5-proxy-scan every 15 minutes; a proxy that remains continuously unhealthy for 72 hours is marked removed. A successful scan resets the failure streak.
+
+### Additional server-only environment variables
+
+- SUPABASE_SERVICE_ROLE_KEY — already used by the server API; server-side only.
+- SOCKS5_SECRET_ENCRYPTION_KEY — base64-encoded 32-byte key for AES-256-GCM proxy credentials; server-side only.
+- CRON_SECRET — random secret used to authorize the Vercel Cron scan endpoint; server-side only.
+
+The two SOCKS5-specific secrets have been added to the Vercel project environments. Never add them to VITE_* variables or expose them to the browser. Apply the migration in supabase/migrations/20261213130000_create_socks5_proxy_pool.sql before uploading proxy lists.
