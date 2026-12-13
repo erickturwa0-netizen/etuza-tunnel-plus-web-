@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 
 type Props = { onImported: () => Promise<void> | void };
-type ImportResult = { title: string; status: string; coverFound?: boolean; aiStatus?: string; aiConfidence?: number | null };
+type ImportResult = { title: string; status: string; coverFound?: boolean; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
 type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
@@ -12,6 +12,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [channelUrl, setChannelUrl] = useState("");
   const [category, setCategory] = useState<"movie" | "tv_series" | "anime">("movie");
   const [batchSize, setBatchSize] = useState("300");
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverUrl, setCoverUrl] = useState("");
   const [offsetId, setOffsetId] = useState(0);
   const [busy, setBusy] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -39,6 +41,15 @@ export default function TelegramChannelImport({ onImported }: Props) {
     try {
       const { data, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
+      let activeCoverUrl = coverUrl;
+      if (coverFile && !activeCoverUrl) {
+        const safeName = coverFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storagePath = "covers/" + crypto.randomUUID() + "-" + safeName;
+        const { error: uploadError } = await supabase.storage.from("hub-covers").upload(storagePath, coverFile, { contentType: coverFile.type || "image/jpeg", upsert: false });
+        if (uploadError) throw new Error("Cover haikupakiwa: " + uploadError.message);
+        activeCoverUrl = supabase.storage.from("hub-covers").getPublicUrl(storagePath).data.publicUrl;
+        setCoverUrl(activeCoverUrl);
+      }
       let cursor = fromBeginning ? 0 : offsetId;
       let more = true;
       let aggregate: Totals = fromBeginning ? { ...emptyTotals } : { ...totals };
@@ -49,7 +60,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         const response = await fetch("/api/telegram-channel-import", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token },
-          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, limit: Math.min(5, Math.max(1, Number(batchSize) - batchScanned)), offsetId: cursor }),
+          body: JSON.stringify({ channelUrl: channelUrl.trim(), category, coverUrl: activeCoverUrl || null, limit: Math.min(5, Math.max(1, Number(batchSize) - batchScanned)), offsetId: cursor }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Bulk import haikufanikiwa.");
@@ -124,6 +135,11 @@ export default function TelegramChannelImport({ onImported }: Props) {
             <option value="50">50 posts</option><option value="100">100 posts</option><option value="200">200 posts</option><option value="300">300 posts</option>
           </select>
         </label>
+        <label className="wide" style={{ border: "1px dashed #3b536a", borderRadius: 12, padding: 14, background: "rgba(30, 50, 70, .25)" }}>
+          Cover ya movie (hiari — itatumika kwa video zote zinazoingizwa kwenye channel)
+          <input type="file" accept="image/*" onChange={e => { setCoverFile(e.target.files?.[0] || null); setCoverUrl(""); }} />
+          <small>{coverFile ? "Cover ulilochagua: " + coverFile.name : coverUrl ? "Cover imepakiwa na itatumika kwenye import hii." : "Chagua picha ya cover kutoka kwenye simu yako. Bila kuchagua, mfumo utatafuta cover kupitia APIs."}</small>
+        </label>
         <div className="hub-form-actions">
           <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim()}>
             {busy ? "Inaingiza channel yote..." : "＋ Import movie zote za channel"}
@@ -137,7 +153,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       </form>
       {(totals.pages > 0) && <div className="hub-alert success">Jumla mpaka sasa: {totals.imported} movie zimeingizwa · {totals.duplicates} duplicate · {totals.failed} zimeshindwa · {totals.aiProcessed} zimechambuliwa na AI.</div>}
       {results.length > 0 && <div className="hub-table-wrap"><table><thead><tr><th>Movie</th><th>Hali</th><th>AI</th><th>Cover</th></tr></thead><tbody>
-        {results.map((item, index) => <tr key={item.title + index}><td>{item.title}</td><td>{item.status === "imported" ? "Imeingizwa" : item.status === "duplicate" ? "Ilikuwepo" : "Imeshindwa"}</td><td>{item.aiStatus === "cleaned" ? "Imesafishwa" : item.aiStatus === "review" ? "Kagua jina" : "Original"}{typeof item.aiConfidence === "number" ? " (" + Math.round(item.aiConfidence * 100) + "%)" : ""}</td><td>{item.coverFound ? "Imepatikana" : "Haipo"}</td></tr>)}
+        {results.map((item, index) => <tr key={item.title + index}><td>{item.title}</td><td>{item.status === "imported" ? "Imeingizwa" : item.status === "duplicate" ? "Ilikuwepo" : "Imeshindwa"}{item.errorMessage && <small style={{ display: "block", color: "#ff9a9a", maxWidth: 260, whiteSpace: "normal" }}>{item.errorCode ? item.errorCode + ": " : ""}{item.errorMessage}</small>}</td><td>{item.aiStatus === "cleaned" ? "Imesafishwa" : item.aiStatus === "review" ? "Kagua jina" : "Original"}{typeof item.aiConfidence === "number" ? " (" + Math.round(item.aiConfidence * 100) + "%)" : ""}</td><td>{item.coverFound ? "Imepatikana" : "Haipo"}</td></tr>)}
       </tbody></table></div>}
     </section>
   );
