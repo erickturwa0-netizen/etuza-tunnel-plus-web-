@@ -78,7 +78,7 @@ export default function Socks5ProxyAdmin(){
     </div>
     <form className="panel proxy-upload" onSubmit={upload}>
       <div><div className="eyebrow">IMPORT PROXY LIST</div><h2>Upload TXT file</h2><p>Proxy moja kwa kila mstari. Inakubali host:port, socks5://host:port na socks5://user:pass@host:port. Mistari ya # au // itapuuzwa.</p></div>
-      <div className="proxy-upload-row"><input id="socks5-proxy-file" type="file" accept=".txt,text/plain" onChange={e=>setFile(e.target.files?.[0]||null)}/><button className="primary-btn" disabled={!file||busy}>{busy?"Processing…":"Upload & scan"}</button></div>
+      <div className="proxy-upload-row"><input id="socks5-proxy-file" type="file" accept=".txt,text/plain" onChange={e=>setFile(e.target.files?.[0]||null)}/><button className="primary-btn" disabled={(!file&&!pasteText.trim())||busy}>{busy?"Processing…":"Upload & scan"}</button></div>
       <div className="proxy-paste-block"><label htmlFor="socks5-proxy-paste">Au paste proxy list hapa (IP:PORT moja kwa kila mstari)</label><textarea id="socks5-proxy-paste" className="proxy-paste-area" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={"1.52.222.176:1080\n45.185.119.47:1080\n45.228.234.194:1080\n..."} rows={9} spellCheck={false}/><small>Unaweza kubandika orodha ndefu. Mistari isiyo sahihi itaonyeshwa kwenye Invalid lines; duplicate zitaondolewa. Kisha bonyeza Upload &amp; scan.</small></div>
       <small>Limit: 500 KB / 1000 lines. Credentials huhifadhiwa zikiwa encrypted.</small>
     </form>
