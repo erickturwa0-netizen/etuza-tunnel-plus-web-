@@ -55,11 +55,15 @@ function classifyVideo(message) {
   const media = message?.media;
   const doc = media?.document || null;
   const attrs = Array.isArray(doc?.attributes) ? doc.attributes : [];
-  const isVideo = Boolean(media?.video) || attrs.some(a => a?.className === "DocumentAttributeVideo");
-  const mime = String(doc?.mimeType || (isVideo ? "video/mp4" : "")).toLowerCase();
-  if (!isVideo && !mime.startsWith("video/")) return null;
   const fileAttr = attrs.find(a => a?.className === "DocumentAttributeFilename");
-  return { mimeType: mime || "video/mp4", fileName: String(fileAttr?.fileName || "").slice(0, 150) || null };
+  const fileName = String(fileAttr?.fileName || "").slice(0, 150) || null;
+  const extension = String(fileName || "").split(".").pop().toLowerCase();
+  const videoExtensions = new Set(["mp4", "m4v", "mov", "mkv", "webm", "avi", "flv", "ts", "mpeg", "mpg", "3gp", "ogv", "wmv"]);
+  const isVideo = Boolean(media?.video) || attrs.some(a => a?.className === "DocumentAttributeVideo");
+  const rawMime = String(doc?.mimeType || "").toLowerCase();
+  const mime = rawMime.startsWith("video/") ? rawMime : (isVideo || videoExtensions.has(extension) ? "video/mp4" : "");
+  if (!isVideo && !mime.startsWith("video/") && !videoExtensions.has(extension)) return null;
+  return { mimeType: mime || "video/mp4", fileName };
 }
 
 function safeError(error) {
@@ -133,14 +137,14 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
       caption: String(movie.description || "").slice(0, 280),
     }));
     const prompt = [
-      "You are ETUZA HUB's professional movie and TV metadata researcher.",
-      "Analyze these Telegram video posts and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"franchise\":string|null,\"installment\":string|null,\"part\":string|null,\"season\":number|null,\"episode\":number|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
-      "Write every cleaned title in clear English. Prefer the official English/international release title; do not translate a proper title literally when an official English title exists. Remove channel names, adverts, emojis, hashtags, codec names, resolutions, file extensions and unrelated promotional text.",
-      "Identify the correct release year. For sequels and franchises, identify the correct official installment and full official sequel title, not just a guessed Part number. Examples of style: The Fast and the Furious (2001); 2 Fast 2 Furious (2003); Tokyo Drift (2006). Keep distinct movies as distinct records.",
-      "For a multi-part film, use the official title and fill franchise, installment and part when supported by evidence. For TV, identify season and episode only when evidence supports them. Do not confuse movie sequel numbers with seasons or episodes.",
-      "Use the Telegram caption and filename as primary evidence. You may use well-known public movie knowledge to resolve the official English title and year, but never invent a year, part, season, episode, plot or franchise. If uncertain, preserve the best identifiable title, set needs_review=true and lower confidence.",
-      "Return a short English description only when supported by the caption or reliable known metadata. If no reliable description is available, return an empty string.",
-      "The selected channel category is " + selectedCategory + ". Change category only if evidence clearly proves another supported type.",
+      "You are ETUZA HUB's professional movie metadata editor and translator.",
+      "Analyze each Telegram video post and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
+      "LANGUAGE RULE: Write the movie title and every description/caption in natural, correct English. If the source caption is Swahili or any other language, translate its useful meaning into English. Never copy non-English promotional captions into the catalogue.",
+      "TITLE RULE: The title field must contain ONLY the official English/international movie name. Do not include channel names, adverts, emojis, hashtags, quality/resolution, codec, file extension, franchise labels, season/episode/part labels, or extra commentary. Return the release year separately as year. The app will display the final title as Movie Name (YYYY) when a reliable year is known; otherwise display only the name.",
+      "YEAR RULE: Find the original release year from reliable evidence. Never guess or invent a year. If uncertain, use null and set needs_review=true.",
+      "DESCRIPTION RULE: Translate the useful movie synopsis/details from the Telegram caption into a short, clear English description. Remove channel promotions, download instructions, links, hashtags, emojis, advertisements and unrelated text. If the caption has no reliable movie description, return an empty string. Do not put the year or technical metadata in description.",
+      "Use the Telegram caption and filename as evidence. Prefer the official English release title. Do not translate proper titles literally when an official English title exists. Keep different films separate.",
+      "The selected category is " + selectedCategory + ". Change it only when the evidence clearly proves another supported category.",
       "Input posts: " + JSON.stringify(input),
     ].join("\n");
 
@@ -173,21 +177,11 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
         }
         const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
         const year = Number(item.year);
-        let title = item.title.trim().replace(/\s+/g, " ").slice(0, 160);
-        if (Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2 &&
-            !new RegExp("\\b" + year + "\\b").test(title)) {
-          title += " (" + year + ")";
-        }
-        movie.title = title;
-        const description = typeof item.description === "string" ? item.description.trim().slice(0, 2500) : "";
-        const details = [];
-        if (Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2) details.push("Release year: " + year);
-        if (typeof item.franchise === "string" && item.franchise.trim()) details.push("Franchise: " + item.franchise.trim().slice(0, 120));
-        if (typeof item.installment === "string" && item.installment.trim()) details.push("Installment: " + item.installment.trim().slice(0, 80));
-        if (typeof item.part === "string" && item.part.trim()) details.push("Part: " + item.part.trim().slice(0, 80));
-        if (Number.isInteger(Number(item.season)) && Number(item.season) > 0) details.push("Season: " + Number(item.season));
-        if (Number.isInteger(Number(item.episode)) && Number(item.episode) > 0) details.push("Episode: " + Number(item.episode));
-        movie.description = [details.join(" · "), description || String(movie.description || "").slice(0, 1800)].filter(Boolean).join("\n").slice(0, 4000);
+        const cleanName = item.title.trim().replace(/\s+/g, " ").replace(/\s*\(?(?:18|19|20|21)\d{2}\)?\s*$/, "").trim().slice(0, 140);
+        const validYear = Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2;
+        movie.title = validYear ? cleanName + " (" + year + ")" : cleanName;
+        // Never store the source caption verbatim: it may be in a different language or contain promotions.
+        movie.description = typeof item.description === "string" ? item.description.trim().slice(0, 1200) : "";
         if (["movie", "tv_series", "anime"].includes(item.category) && confidence >= 0.78) movie.category = item.category;
         movie.aiConfidence = confidence;
         movie.aiStatus = item.needs_review === true || confidence < 0.72 ? "review" : "cleaned";
@@ -268,7 +262,7 @@ export default async function handler(req, res) {
       videos.push({
         id: message.id,
         title,
-        description: caption,
+        description: "",
         mimeType: video.mimeType,
         fileName: video.fileName,
         sourceUrl: channel.url + "/" + message.id,
