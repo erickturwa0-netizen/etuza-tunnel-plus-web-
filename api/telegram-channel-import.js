@@ -124,8 +124,8 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
   let used = false;
   const errors = [];
   // Small AI batches keep the configured provider request within safe URL/context limits.
-  for (let offset = 0; offset < movies.length; offset += 8) {
-    const batch = movies.slice(offset, offset + 8);
+  for (let offset = 0; offset < movies.length; offset += 5) {
+    const batch = movies.slice(offset, offset + 5);
     const input = batch.map(movie => ({
       id: String(movie.id),
       title: movie.title,
@@ -155,7 +155,7 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
       const upstream = await fetch(endpoint.toString(), {
         method: "GET",
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(38000),
+        signal: AbortSignal.timeout(15000),
       });
       const raw = await upstream.text();
       let data;
@@ -226,7 +226,7 @@ export default async function handler(req, res) {
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const channel = parseChannel(body.channelUrl);
   if (!channel) return reply(res, 400, { error: "Weka link ya public Telegram channel, mfano https://t.me/channelname." });
-  const limit = Math.max(1, Math.min(50, Math.floor(Number(body.limit) || 20)));
+  const limit = Math.max(1, Math.min(5, Math.floor(Number(body.limit) || 5)));
   const offsetId = Math.max(0, Math.floor(Number(body.offsetId) || 0));
   const category = ["movie", "tv_series", "anime"].includes(String(body.category || "")) ? String(body.category) : "movie";
 
