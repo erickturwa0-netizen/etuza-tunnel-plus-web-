@@ -136,9 +136,9 @@ export default function TelegramChannelImport({ onImported }: Props) {
           </select>
         </label>
         <label className="wide" style={{ border: "1px dashed #3b536a", borderRadius: 12, padding: 14, background: "rgba(30, 50, 70, .25)" }}>
-          Cover ya movie (hiari — itatumika kwa video zote zinazoingizwa kwenye channel)
+          Cover ya ziada (hiari — itatumika tu pale APIs zikikosa cover sahihi)
           <input type="file" accept="image/*" onChange={e => { setCoverFile(e.target.files?.[0] || null); setCoverUrl(""); }} />
-          <small>{coverFile ? "Cover ulilochagua: " + coverFile.name : coverUrl ? "Cover imepakiwa na itatumika kwenye import hii." : "Chagua picha ya cover kutoka kwenye simu yako. Bila kuchagua, mfumo utatafuta cover kupitia APIs."}</small>
+          <small>{coverFile ? "Cover ulilochagua: " + coverFile.name : coverUrl ? "Cover imepakiwa na itatumika kwenye import hii." : "Chagua picha ya cover kama fallback. Mfumo utapendelea cover inayolingana inayopatikana kwenye APIs."}</small>
         </label>
         <div className="hub-form-actions">
           <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim()}>
