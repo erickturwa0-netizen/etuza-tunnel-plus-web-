@@ -134,7 +134,7 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
       id: String(movie.id),
       title: movie.title,
       file_name: movie.fileName || "",
-      caption: String(movie.description || "").slice(0, 280),
+      caption: String(movie.aiCaption || movie.description || "").slice(0, 280),
     }));
     const prompt = [
       "You are ETUZA HUB's professional movie metadata editor and translator.",
@@ -225,6 +225,7 @@ export default async function handler(req, res) {
   const limit = Math.max(1, Math.min(5, Math.floor(Number(body.limit) || 5)));
   const offsetId = Math.max(0, Math.floor(Number(body.offsetId) || 0));
   const category = ["movie", "tv_series", "anime"].includes(String(body.category || "")) ? String(body.category) : "movie";
+  const manualCoverUrl = typeof body.coverUrl === "string" && /^https:\/\//i.test(body.coverUrl) ? body.coverUrl : null;
 
   let client;
   try {
@@ -265,6 +266,7 @@ export default async function handler(req, res) {
         id: message.id,
         title,
         description: "",
+        aiCaption: caption,
         mimeType: video.mimeType,
         fileName: video.fileName,
         sourceUrl: channel.url + "/" + message.id,
@@ -277,7 +279,7 @@ export default async function handler(req, res) {
     const coverWorkers = Array.from({ length: Math.min(3, videos.length) }, async () => {
       while (coverCursor < videos.length) {
         const index = coverCursor++;
-        try { videos[index].coverUrl = (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || null; }
+        try { videos[index].coverUrl = manualCoverUrl || (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || null; }
         catch { videos[index].coverUrl = null; }
       }
     });
@@ -307,7 +309,7 @@ export default async function handler(req, res) {
         results.push({ title: movie.title, status: "duplicate", aiStatus: movie.aiStatus || "original" });
       } else if (insertError || !inserted) {
         failed++;
-        results.push({ title: movie.title, status: "failed", aiStatus: movie.aiStatus || "original" });
+        results.push({ title: movie.title, status: "failed", errorCode: insertError?.code || null, errorMessage: String(insertError?.message || "Database insert failed").slice(0, 220), aiStatus: movie.aiStatus || "original" });
       } else {
         imported++;
         results.push({ title: movie.title, status: "imported", coverFound: Boolean(movie.coverUrl), aiStatus: movie.aiStatus || "original", aiConfidence: movie.aiConfidence ?? null });
