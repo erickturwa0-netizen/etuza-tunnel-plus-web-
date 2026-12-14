@@ -100,6 +100,6 @@ export default async function handler(req, res) {
     }
     return res.status(200).json(responseBody);
   } catch {
-    return reply(res, 500, { error: "A saved SSH password could not be decrypted. Check the server encryption key." });
+    return reply(res, 500, { error: "A saved VPN credential could not be decrypted. Check the server encryption key." });
   }
 }
