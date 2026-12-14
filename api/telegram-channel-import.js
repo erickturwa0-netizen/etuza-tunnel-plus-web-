@@ -23,7 +23,7 @@ function decrypt(value) {
 }
 
 async function getAdminClient(req) {
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   const workerUserId = String(req.headers["x-hub-job-user-id"] || "");
   if (match && (process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET) && match[1] === (process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET) && workerUserId) {
     const workerUrl = process.env.VITE_SUPABASE_URL;
@@ -223,7 +223,7 @@ export const config = { maxDuration: 60 };
 
 async function runBackgroundWorker(req, res) {
   const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
-  const auth = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!secret || !auth || auth[1] !== secret) return reply(res, 401, { error: "Unauthorized" });
 
   const url = process.env.VITE_SUPABASE_URL;
@@ -316,7 +316,7 @@ async function runBackgroundWorker(req, res) {
 }
 
 export default async function handler(req, res) {
-  const cronAuth = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const cronAuth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   const workerSecret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
   if (req.method === "GET" || (req.method === "POST" && cronAuth && workerSecret && cronAuth[1] === workerSecret && !req.headers["x-hub-job-user-id"])) return runBackgroundWorker(req, res);
   if (req.method !== "POST") {
