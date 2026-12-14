@@ -358,7 +358,7 @@ export default function App() {
       return;
     }
     const profileId = editing?.id || result.data?.id;
-    if (sshPassword.trim() && profileId) {
+    if (!useSlipstreamSocks && sshPassword.trim() && profileId) {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
         setBusy(false);
@@ -387,7 +387,7 @@ export default function App() {
       }
     }
 
-    if (profileId && (slipstreamSocksPassword.trim() || clearSlipstreamSocksPassword)) {
+    if (useSlipstreamSocks && profileId && (slipstreamSocksPassword.trim() || clearSlipstreamSocksPassword)) {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
         setBusy(false);
