@@ -23,7 +23,17 @@ function decrypt(value) {
 }
 
 async function getAdminClient(req) {
-  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const workerUserId = String(req.headers["x-hub-job-user-id"] || "");
+  if (match && process.env.CRON_SECRET && match[1] === process.env.CRON_SECRET && workerUserId) {
+    const workerUrl = process.env.VITE_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!workerUrl || !serviceKey) return { error: "Supabase worker configuration is missing", status: 503 };
+    const workerClient = createClient(workerUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: workerData, error: workerError } = await workerClient.auth.admin.getUserById(workerUserId);
+    if (workerError || !workerData.user || workerData.user.app_metadata?.role !== "admin") return { error: "Import job owner is not an admin", status: 403 };
+    return { client: workerClient, user: workerData.user, internalWorker: true };
+  }
   if (!match) return { error: "Sign in required", status: 401 };
   const url = process.env.VITE_SUPABASE_URL;
   const key = process.env.VITE_SUPABASE_ANON_KEY;
