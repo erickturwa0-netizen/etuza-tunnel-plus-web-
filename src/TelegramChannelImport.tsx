@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 
 type Props = { onImported: () => Promise<void> | void };
 type ImportResult = { id?: string; title: string; status: string; coverFound?: boolean; coverLink?: string; coverSaving?: boolean; coverError?: string; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
-type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
+type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };\ntype ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
 
@@ -20,8 +20,57 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [totals, setTotals] = useState<Totals>(emptyTotals);
-  const [results, setResults] = useState<ImportResult[]>([]);
+  const [results, setResults] = useState<ImportResult[]>([]);\n  const [activeJob, setActiveJob] = useState<ImportJob | null>(null);
   const stopRef = useRef(false);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let alive = true;
+    const refreshJobs = async () => {
+      const { data } = await supabase.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(5);
+      if (!alive || !data?.length) return;
+      const job = data.find((item: ImportJob) => ["queued", "running"].includes(item.status)) || data[0];
+      setActiveJob(job as ImportJob);
+      if (["completed", "failed", "paused"].includes(job.status)) {
+        setTotals({ pages: 0, scanned: Number(job.scanned_count) || 0, videos: Number(job.recognized_count) || 0, imported: Number(job.imported_count) || 0, duplicates: Number(job.duplicate_count) || 0, failed: Number(job.failed_count) || 0, aiProcessed: Number(job.ai_processed_count) || 0 });
+        if (job.status === "completed") setSummary("Import ya background imekamilika. Posts " + job.scanned_count + " · Zilizoingizwa " + job.imported_count + " · Duplicate " + job.duplicate_count + " · Zilizoshindwa " + job.failed_count + ".");
+        if (job.status === "failed") setError(job.last_error || "Import imeshindwa.");
+      }
+    };
+    void refreshJobs();
+    const timer = window.setInterval(() => { void refreshJobs(); }, 5000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+
+  async function startBackgroundImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase || !channelUrl.trim() || busy) return;
+    setBusy(true); setError(""); setSummary("");
+    try {
+      if (category !== "movie") throw new Error("Background worker kwa sasa imewezeshwa kwa Movie pekee. TV, Anime na Games bado hazijaunganishwa.");
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
+      const parsed = new URL(channelUrl.trim());
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      const username = parts[0] === "s" ? parts[1] : parts[0];
+      if (!username || !/^[a-zA-Z0-9_]{5,}$/.test(username)) throw new Error("Weka link sahihi ya public Telegram channel.");
+      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert({
+        created_by: sessionData.session.user.id,
+        channel_url: "https://t.me/" + username,
+        channel_username: username,
+        category: "movie",
+        status: "queued",
+        batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
+      }).select("*").single();
+      if (insertError || !data) throw new Error(insertError?.message || "Imeshindwa kuanzisha background import.");
+      setActiveJob(data as ImportJob);
+      setSummary("Kazi ya import imewekwa foleni. Itaendelea kwenye server hata ukifunga website au simu.");
+      setHasMore(false);
+      await onImported();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Imeshindikana kuanzisha import.");
+    } finally { setBusy(false); }
+  }
 
   async function runImport(event?: FormEvent<HTMLFormElement>, fromBeginning = false, importAll = true) {
     event?.preventDefault();
@@ -131,14 +180,15 @@ export default function TelegramChannelImport({ onImported }: Props) {
       </div>
       {error && <div className="hub-alert error">{error}<button type="button" onClick={() => setError("")}>×</button></div>}
       {summary && <div className="hub-alert success">{summary}</div>}
-      {progress && <div className="hub-alert success">{progress}</div>}
-      <form className="hub-form" onSubmit={event => void runImport(event, true, true)}>
+      {progress && <div className="hub-alert success">{progress}</div>}\n      {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
+
+      <form className="hub-form" onSubmit={startBackgroundImport}>
         <label className="wide">Telegram public channel link
           <input type="url" value={channelUrl} onChange={e => { setChannelUrl(e.target.value); setOffsetId(0); setHasMore(false); setTotals(emptyTotals); setResults([]); }} placeholder="https://t.me/channelname" required />
         </label>
         <label>Aina ya maudhui
           <select value={category} onChange={e => setCategory(e.target.value as typeof category)}>
-            <option value="movie">Movie</option><option value="tv_series">TV Series / Tamthilia</option><option value="anime">Anime</option>
+            <option value="movie">Movies</option>
           </select>
         </label>
         <label>Posts kwa kila kundi
@@ -148,13 +198,13 @@ export default function TelegramChannelImport({ onImported }: Props) {
         </label>
         <div className="hub-form-actions">
           <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim()}>
-            {busy ? "Inaingiza channel yote..." : "＋ Import movie zote za channel"}
+            {busy ? "Inaweka kazi..." : "＋ Anzisha background import ya movies"}
           </button>
           <button className="hub-button secondary" type="button" onClick={() => void runImport(undefined, false, true)} disabled={busy || !hasMore}>
             Endelea / Resume import yote
           </button>
           {busy && <button className="hub-button secondary" type="button" onClick={() => { stopRef.current = true; }}>Simamisha baada ya kundi hili</button>}
-          <small>Hakuna kikomo cha jumla cha movie 50. 300 ni ukubwa wa kundi moja (API inasoma vipande vidogo vya usalama vya hadi posts 5); mfumo utaendelea kurasa zote mpaka mwisho. Ukikatika, bonyeza Resume. Public channel pekee; video hazipakuliwi wala kuhifadhiwa Supabase.</small>
+          <small>Hakuna kikomo cha jumla cha posts. Server huchakata makundi madogo, huhifadhi cursor na kuendelea hata ukurasa ukifungwa. Media hubaki Telegram; Supabase huhifadhi metadata na link pekee.</small>
         </div>
       </form>
       {(totals.pages > 0) && <div className="hub-alert success">Jumla mpaka sasa: {totals.imported} movie zimeingizwa · {totals.duplicates} duplicate · {totals.failed} zimeshindwa · {totals.aiProcessed} zimechambuliwa na AI.</div>}
