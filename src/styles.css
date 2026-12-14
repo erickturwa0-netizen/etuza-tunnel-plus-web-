@@ -204,6 +204,12 @@ tr:hover td { background: rgba(137,168,211,.025); }
 .toggle-row b { color: #cdd9e8; font-size: 10px; }
 .toggle-row small { margin-top: 4px; color: #7388a1; font-size: 9px; font-weight: 400; line-height: 1.4; }
 .toggle-row input { width: 16px; min-height: 16px; height: 16px; accent-color: #58d7c1; }
+.connection-method { margin: 14px 0; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: #cdd9e8; font-size: 11px; }
+.connection-method-options { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 11px 0 8px; }
+.connection-method-options span, .connection-method-options strong { display: block; padding: 10px; border: 1px solid var(--line); border-radius: 9px; text-align: center; font-size: 11px; }
+.connection-method-options span { color: #75869c; background: rgba(255,255,255,.02); }
+.connection-method-options strong { color: #06201d; border-color: rgba(128,255,234,.45); background: linear-gradient(135deg, #76ead7, #45c9b8); }
+.connection-method small { display: block; color: #7388a1; font-size: 9px; line-height: 1.5; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 @media (max-width: 1100px) {
   .stat-grid { grid-template-columns: repeat(2,1fr); }
