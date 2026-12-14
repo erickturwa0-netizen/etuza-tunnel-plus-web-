@@ -11,7 +11,7 @@ const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, dupl
 
 export default function TelegramChannelImport({ onImported }: Props) {
   const [channelUrl, setChannelUrl] = useState("");
-  const [category, setCategory] = useState<"movie" | "tv_series" | "anime">("movie");
+  const [category, setCategory] = useState<"movie" | "android_game" | "pc_game">("movie");
   const [batchSize, setBatchSize] = useState("300");
 
   const [offsetId, setOffsetId] = useState(0);
@@ -50,7 +50,6 @@ export default function TelegramChannelImport({ onImported }: Props) {
     if (!supabase || !channelUrl.trim() || busy) return;
     setBusy(true); setError(""); setSummary("");
     try {
-      if (category !== "movie") throw new Error("Background worker kwa sasa imewezeshwa kwa Movie pekee. TV, Anime na Games bado hazijaunganishwa.");
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
       const parsed = new URL(channelUrl.trim());
@@ -61,7 +60,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         created_by: sessionData.session.user.id,
         channel_url: "https://t.me/" + username,
         channel_username: username,
-        category: "movie",
+        category,
         status: "queued",
         batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
       }).select("*").single();
@@ -192,7 +191,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
         </label>
         <label>Aina ya maudhui
           <select value={category} onChange={e => setCategory(e.target.value as typeof category)}>
-            <option value="movie">Movies</option>
+            <option value="movie">Movies</option><option value="android_game">Android Games</option><option value="pc_game">PC Games</option>
           </select>
         </label>
         <label>Posts kwa kila kundi
