@@ -316,7 +316,9 @@ async function runBackgroundWorker(req, res) {
 }
 
 export default async function handler(req, res) {
-  if (req.method === "GET") return runBackgroundWorker(req, res);
+  const cronAuth = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const workerSecret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
+  if (req.method === "GET" || (req.method === "POST" && cronAuth && workerSecret && cronAuth[1] === workerSecret && !req.headers["x-hub-job-user-id"])) return runBackgroundWorker(req, res);
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return reply(res, 405, { error: "Method not allowed" });
