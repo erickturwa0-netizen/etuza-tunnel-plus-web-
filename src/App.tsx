@@ -372,7 +372,7 @@ export default function App() {
             "Content-Type": "application/json",
             Authorization: "Bearer " + sessionData.session.access_token,
           },
-          body: JSON.stringify({ profileId, password: sshPassword }),
+          body: JSON.stringify({ profileId, password: sshPassword, secretType: "ssh" }),
         });
         const responseBody = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -395,13 +395,13 @@ export default function App() {
         return;
       }
       try {
-        const response = await fetch("/api/slipstream-socks-secret", {
+        const response = await fetch("/api/ssh-secret",
           method: clearSlipstreamSocksPassword ? "DELETE" : "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: "Bearer " + sessionData.session.access_token,
           },
-          body: JSON.stringify(clearSlipstreamSocksPassword ? { profileId } : { profileId, password: slipstreamSocksPassword }),
+          body: JSON.stringify(clearSlipstreamSocksPassword ? { profileId, secretType: "slipstream_socks" } : { profileId, password: slipstreamSocksPassword, secretType: "slipstream_socks" }),
         });
         const responseBody = await response.json().catch(() => ({}));
         if (!response.ok) {
