@@ -252,10 +252,10 @@ async function runBackgroundWorker(req, res) {
       if (!job) break;
       claimed++;
 
-      if (job.category !== "movie") {
+      if (!["movie", "android_game", "pc_game"].includes(job.category)) {
         await db.from("hub_import_jobs").update({
           status: "failed",
-          last_error: "Worker ya sasa inasaidia Movie pekee; TV/Anime/Games bado hazijaunganishwa.",
+          last_error: "Worker inasaidia Movies, Android Games na PC Games pekee.",
           lease_expires_at: null,
           updated_at: new Date().toISOString(),
         }).eq("id", job.id);
