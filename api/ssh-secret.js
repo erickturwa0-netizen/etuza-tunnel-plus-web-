@@ -55,13 +55,17 @@ export default async function handler(req, res) {
   if (authError || !userData.user) return reply(res, 401, { error: "Session is invalid or expired" });
   const isAdmin = userData.user.app_metadata?.role === "admin";
   const profileId = String(req.method === "GET" ? req.query.profileId || "" : req.body?.profileId || "");
+  const secretTypeValue = req.method === "GET" ? req.query.secretType : req.body?.secretType;
+  const secretType = secretTypeValue === "slipstream_socks" ? "slipstream_socks" : "ssh";
+  const secretColumn = secretType === "slipstream_socks" ? "slipstream_socks_password_enc" : "ssh_password_enc";
+  const secretLabel = secretType === "slipstream_socks" ? "SOCKS5" : "SSH";
 
   if (!profileId || profileId.length > 100) return reply(res, 400, { error: "Valid profileId is required" });
 
   if (req.method === "POST") {
     if (!isAdmin) return reply(res, 403, { error: "Admin access required" });
     const password = typeof req.body?.password === "string" ? req.body.password : "";
-    if (!password || password.length > 4096) return reply(res, 400, { error: "SSH password must be between 1 and 4096 characters" });
+    if (!password || Buffer.byteLength(password, "utf8") > 4096) return reply(res, 400, { error: secretLabel + " password must be between 1 and 4096 UTF-8 bytes" });
     let encrypted;
     try {
       encrypted = encryptSecret(password);
@@ -70,11 +74,11 @@ export default async function handler(req, res) {
     }
     const { data, error } = await client
       .from("server_profiles")
-      .update({ ssh_password_enc: encrypted, updated_at: new Date().toISOString() })
+      .update({ [secretColumn]: encrypted, updated_at: new Date().toISOString() })
       .eq("id", profileId)
       .select("id")
       .maybeSingle();
-    if (error) return reply(res, 400, { error: "Could not securely save the SSH password" });
+    if (error) return reply(res, 400, { error: "Could not securely save the " + secretLabel + " password" });
     if (!data) return reply(res, 404, { error: "Profile not found or admin access denied" });
     return reply(res, 200, { ok: true });
   }
@@ -83,25 +87,25 @@ export default async function handler(req, res) {
     if (!isAdmin) return reply(res, 403, { error: "Admin access required" });
     const { data, error } = await client
       .from("server_profiles")
-      .update({ ssh_password_enc: null, updated_at: new Date().toISOString() })
+      .update({ [secretColumn]: null, updated_at: new Date().toISOString() })
       .eq("id", profileId)
       .select("id")
       .maybeSingle();
-    if (error) return reply(res, 400, { error: "Could not clear the SSH password" });
+    if (error) return reply(res, 400, { error: "Could not clear the " + secretLabel + " password" });
     if (!data) return reply(res, 404, { error: "Profile not found or admin access denied" });
     return reply(res, 200, { ok: true });
   }
 
   const { data, error } = await client
     .from("server_profiles")
-    .select("ssh_password_enc")
+    .select(secretColumn)
     .eq("id", profileId)
     .maybeSingle();
   if (error) return reply(res, 400, { error: "Could not read the SSH configuration" });
-  if (!data || !data.ssh_password_enc) return reply(res, 404, { error: "No SSH password is saved for this profile" });
+  if (!data || !data[secretColumn]) return reply(res, 404, { error: "No " + secretLabel + " password is saved for this profile" });
   try {
-    return reply(res, 200, { password: decryptSecret(data.ssh_password_enc) });
+    return reply(res, 200, { password: decryptSecret(data[secretColumn]) });
   } catch {
-    return reply(res, 500, { error: "The stored SSH password could not be decrypted" });
+    return reply(res, 500, { error: "The stored " + secretLabel + " password could not be decrypted" });
   }
 }
