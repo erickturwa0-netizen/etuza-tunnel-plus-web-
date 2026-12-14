@@ -61,19 +61,29 @@ function parseChannel(value) {
   return { username: channel, url: "https://t.me/" + channel };
 }
 
-function classifyVideo(message) {
+function classifyVideo(message, category = "movie") {
   const media = message?.media;
   const doc = media?.document || null;
   const attrs = Array.isArray(doc?.attributes) ? doc.attributes : [];
   const fileAttr = attrs.find(a => a?.className === "DocumentAttributeFilename");
   const fileName = String(fileAttr?.fileName || "").slice(0, 150) || null;
   const extension = String(fileName || "").split(".").pop().toLowerCase();
+  const rawMime = String(doc?.mimeType || "").toLowerCase();
+  if (category === "android_game") {
+    const extensions = new Set(["apk", "xapk", "apks", "aab"]);
+    if (!fileName || !extensions.has(extension)) return null;
+    return { mimeType: rawMime || "application/vnd.android.package-archive", fileName, contentType: "game", subCategory: "android_game" };
+  }
+  if (category === "pc_game") {
+    const extensions = new Set(["exe", "msi", "iso", "zip", "rar", "7z", "appimage", "deb", "rpm"]);
+    if (!fileName || !extensions.has(extension)) return null;
+    return { mimeType: rawMime || "application/octet-stream", fileName, contentType: "game", subCategory: "pc_game" };
+  }
   const videoExtensions = new Set(["mp4", "m4v", "mov", "mkv", "webm", "avi", "flv", "ts", "mpeg", "mpg", "3gp", "ogv", "wmv"]);
   const isVideo = Boolean(media?.video) || attrs.some(a => a?.className === "DocumentAttributeVideo");
-  const rawMime = String(doc?.mimeType || "").toLowerCase();
   const mime = rawMime.startsWith("video/") ? rawMime : (isVideo || videoExtensions.has(extension) ? "video/mp4" : "");
   if (!isVideo && !mime.startsWith("video/") && !videoExtensions.has(extension)) return null;
-  return { mimeType: mime || "video/mp4", fileName };
+  return { mimeType: mime || "video/mp4", fileName, contentType: "movie", subCategory: null };
 }
 
 function safeError(error) {
@@ -331,7 +341,7 @@ export default async function handler(req, res) {
   if (!channel) return reply(res, 400, { error: "Weka link ya public Telegram channel, mfano https://t.me/channelname." });
   const limit = Math.max(1, Math.min(5, Math.floor(Number(body.limit) || 5)));
   const offsetId = Math.max(0, Math.floor(Number(body.offsetId) || 0));
-  const category = ["movie", "tv_series", "anime"].includes(String(body.category || "")) ? String(body.category) : "movie";
+  const category = ["movie", "tv_series", "anime", "android_game", "pc_game"].includes(String(body.category || "")) ? String(body.category) : "movie";
   const manualCoverUrl = typeof body.coverUrl === "string" && /^https:\/\//i.test(body.coverUrl) ? body.coverUrl : null;
 
   let client;
@@ -365,7 +375,7 @@ export default async function handler(req, res) {
     for (const message of messages || []) {
       if (!message || !message.id) continue;
       lastMessageId = message.id;
-      const video = classifyVideo(message);
+      const video = classifyVideo(message, category);
       if (!video) continue;
       const caption = String(message.message || message.text || "").trim().slice(0, 4000);
       const title = titleFrom(message, video.fileName);
@@ -380,13 +390,13 @@ export default async function handler(req, res) {
       });
     }
 
-    const ai = await enrichWithEtuzaAI(auth.client, auth.user, videos, category);
+    const ai = category === "movie" ? await enrichWithEtuzaAI(auth.client, auth.user, videos, category) : { used: false, processed: 0, error: null };
     for (const movie of videos) movie.category = movie.category || category;
     let coverCursor = 0;
     const coverWorkers = Array.from({ length: Math.min(3, videos.length) }, async () => {
       while (coverCursor < videos.length) {
         const index = coverCursor++;
-        try { videos[index].coverUrl = (await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || manualCoverUrl || null; }
+        try { videos[index].coverUrl = category === "movie" ? ((await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || manualCoverUrl || null) : manualCoverUrl || null; }
         catch { videos[index].coverUrl = null; }
       }
     });
