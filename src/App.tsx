@@ -586,7 +586,7 @@ export default function App() {
                   </label>
                   <label className="access-field">Access duration
                     <select value={codeDuration} onChange={(e) => setCodeDuration(e.target.value)}>
-                      <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
+                      <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">WEEK</option><option value="302400">SIKU TATU + MASAA 12</option><option value="2592000">MWEZI</option>
                     </select>
                   </label>
                   {!selectedCodeServer?.access_code_required && <small className="muted">Washa gate ya server uliyochagua kwanza ili uweze kutengeneza code.</small>}
