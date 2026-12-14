@@ -337,7 +337,7 @@ export default function App() {
       dns_resolver: form.dns_resolver.trim(),
       ssh_username: useSlipstreamSocks ? null : form.ssh_username.trim() || null,
       slipstream_connection_method: form.tunnel_type === "slipstream_ssh" ? form.slipstream_connection_method : "ssh",
-      slipstream_socks_username: useSlipstreamSocks ? form.slipstream_socks_username.trim() || null : null,
+      slipstream_socks_username: useSlipstreamSocks && !clearSlipstreamSocksPassword ? form.slipstream_socks_username.trim() || null : null,
       authoritative_mode: form.authoritative_mode,
       slipstream_keep_alive_interval: form.tunnel_type === "slipstream_ssh" ? keepAlive : 5000,
       slipstream_congestion_control: form.tunnel_type === "slipstream_ssh" ? form.slipstream_congestion_control : "bbr",
