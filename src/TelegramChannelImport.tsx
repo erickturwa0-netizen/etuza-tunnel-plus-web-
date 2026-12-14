@@ -4,7 +4,8 @@ import { supabase } from "./lib/supabase";
 
 type Props = { onImported: () => Promise<void> | void };
 type ImportResult = { id?: string; title: string; status: string; coverFound?: boolean; coverLink?: string; coverSaving?: boolean; coverError?: string; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
-type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };\ntype ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null };
+type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
+type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
 
@@ -20,7 +21,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [totals, setTotals] = useState<Totals>(emptyTotals);
-  const [results, setResults] = useState<ImportResult[]>([]);\n  const [activeJob, setActiveJob] = useState<ImportJob | null>(null);
+  const [results, setResults] = useState<ImportResult[]>([]);
+  const [activeJob, setActiveJob] = useState<ImportJob | null>(null);
   const stopRef = useRef(false);
 
   useEffect(() => {
@@ -180,7 +182,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
       </div>
       {error && <div className="hub-alert error">{error}<button type="button" onClick={() => setError("")}>×</button></div>}
       {summary && <div className="hub-alert success">{summary}</div>}
-      {progress && <div className="hub-alert success">{progress}</div>}\n      {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
+      {progress && <div className="hub-alert success">{progress}</div>}
+      {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
 
       <form className="hub-form" onSubmit={startBackgroundImport}>
         <label className="wide">Telegram public channel link
