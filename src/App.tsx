@@ -330,7 +330,7 @@ export default function App() {
       tunnel_type: form.tunnel_type,
       host: form.host.trim(),
       port: serverPort,
-      ssh_port: sshPort,
+      ssh_port: useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
       domain: form.domain.trim() || null,
       public_key: form.public_key.trim() || null,
       dns_transport: "udp",
@@ -395,7 +395,7 @@ export default function App() {
         return;
       }
       try {
-        const response = await fetch("/api/ssh-secret",
+        const response = await fetch("/api/ssh-secret", {
           method: clearSlipstreamSocksPassword ? "DELETE" : "POST",
           headers: {
             "Content-Type": "application/json",
