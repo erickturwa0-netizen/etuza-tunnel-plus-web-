@@ -26,7 +26,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const stopRef = useRef(false);
 
   useEffect(() => {
-    if (!supabase) return;
+    const client = supabase;
+    if (!client) return;
     let alive = true;
     const refreshJobs = async () => {
       const { data } = await client.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(5);
