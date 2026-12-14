@@ -20,6 +20,9 @@ type Profile = {
   ssh_username: string | null;
   authoritative_mode: boolean;
   auto_tune: boolean;
+  slipstream_keep_alive_interval: number;
+  slipstream_congestion_control: string;
+  slipstream_gso: boolean;
   enabled: boolean;
   access_code_required: boolean;
   access_grace_seconds: number;
@@ -53,6 +56,9 @@ type ProfileForm = {
   dns_transport: string;
   dns_resolver: string;
   ssh_username: string;
+  slipstream_keep_alive_interval: string;
+  slipstream_congestion_control: string;
+  slipstream_gso: boolean;
   authoritative_mode: boolean;
   auto_tune: boolean;
   enabled: boolean;
@@ -69,6 +75,9 @@ const blankForm: ProfileForm = {
   dns_transport: "udp",
   dns_resolver: "8.8.8.8:53",
   ssh_username: "",
+  slipstream_keep_alive_interval: "5000",
+  slipstream_congestion_control: "bbr",
+  slipstream_gso: false,
   authoritative_mode: true,
   auto_tune: true,
   enabled: true,
@@ -154,7 +163,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -266,6 +275,9 @@ export default function App() {
       dns_transport: "udp",
       dns_resolver: profile.dns_resolver || "8.8.8.8:53",
       ssh_username: profile.ssh_username || "",
+      slipstream_keep_alive_interval: String(profile.slipstream_keep_alive_interval || 5000),
+      slipstream_congestion_control: profile.slipstream_congestion_control || "bbr",
+      slipstream_gso: Boolean(profile.slipstream_gso),
       authoritative_mode: profile.authoritative_mode,
       auto_tune: profile.auto_tune,
       enabled: profile.enabled,
@@ -287,6 +299,15 @@ export default function App() {
       setErrorText("Port lazima iwe namba kati ya 1 na 65535.");
       return;
     }
+    const keepAlive = Number(form.slipstream_keep_alive_interval);
+    if (form.tunnel_type === "slipstream_ssh" && (!Number.isInteger(keepAlive) || keepAlive < 1 || keepAlive > 65535)) {
+      setErrorText("Keep-Alive Interval lazima iwe kati ya 1 na 65535 ms.");
+      return;
+    }
+    if (form.tunnel_type === "slipstream_ssh" && !["bbr", "dcubic"].includes(form.slipstream_congestion_control)) {
+      setErrorText("Chagua congestion control inayoungwa mkono.");
+      return;
+    }
     setBusy(true);
     setErrorText("");
     const payload = {
@@ -301,6 +322,9 @@ export default function App() {
       dns_resolver: form.dns_resolver.trim(),
       ssh_username: form.ssh_username.trim() || null,
       authoritative_mode: form.authoritative_mode,
+      slipstream_keep_alive_interval: form.tunnel_type === "slipstream_ssh" ? keepAlive : 5000,
+      slipstream_congestion_control: form.tunnel_type === "slipstream_ssh" ? form.slipstream_congestion_control : "bbr",
+      slipstream_gso: form.tunnel_type === "slipstream_ssh" && form.slipstream_gso,
       auto_tune: form.auto_tune,
       enabled: form.enabled,
       access_code_required: form.access_code_required,
@@ -628,20 +652,26 @@ export default function App() {
             <form onSubmit={saveProfile}>
               <div className="form-grid">
                 <label className="wide">Profile name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: Tanzania Premium 01" required /></label>
-                <label className="wide">Tunnel type<select value={form.tunnel_type} onChange={(e) => setForm({ ...form, tunnel_type: e.target.value })}><option value="dnstt_ssh">DNSTT + SSH</option><option value="slipstream_ssh">Slipstream + SSH</option></select></label>
+                <label className="wide">Tunnel type<select value={form.tunnel_type} onChange={(e) => setForm({ ...form, tunnel_type: e.target.value, authoritative_mode: e.target.value === "slipstream_ssh" ? false : true })}><option value="dnstt_ssh">DNSTT + SSH</option><option value="slipstream_ssh">Slipstream + SSH</option></select></label>
                 <label className="wide">Server / Host<input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="server.example.com or IP address" required /></label>
                 <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>
                 <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>
-                <label className="wide">Domain<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" /></label>
-                <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" /></label>
-                <label>DNS transport<select value="udp" disabled><option value="udp">UDP (supported)</option></select></label>
+                <label className="wide">{form.tunnel_type === "slipstream_ssh" ? "Slipstream tunnel domain" : "DNSTT tunnel domain"}<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" /></label>
+                {form.tunnel_type === "dnstt_ssh" && <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" /></label>}
+                <label>DNS transport<select value="udp" disabled><option value="udp">{form.tunnel_type === "slipstream_ssh" ? "QUIC over DNS / UDP" : "UDP (supported)"}</option></select></label>
                 <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder="8.8.8.8:53" /></label>
+                {form.tunnel_type === "slipstream_ssh" && <>
+                  <label>Keep-Alive Interval (ms)<input type="number" min="1" max="65535" value={form.slipstream_keep_alive_interval} onChange={(e) => setForm({ ...form, slipstream_keep_alive_interval: e.target.value })} /></label>
+                  <label>Congestion Control<select value={form.slipstream_congestion_control} onChange={(e) => setForm({ ...form, slipstream_congestion_control: e.target.value })}><option value="bbr">BBR</option><option value="dcubic">DCUBIC</option></select></label>
+                </>}
                 <label>SSH username<input value={form.ssh_username} onChange={(e) => setForm({ ...form, ssh_username: e.target.value })} placeholder="username" /></label>
                 <label>SSH password<input type="password" autoComplete="new-password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={editing ? "Blank = keep saved password" : "Enter SSH password"} /></label>
               </div>
+              {form.tunnel_type === "slipstream_ssh" && <div className="connection-method wide"><b>Connection Method</b><div className="connection-method-options"><span>SOCKS (not available)</span><strong>SSH</strong></div><small>Slipstream + SSH opens SSH directly through the local QUIC listener. SOCKS mode is not enabled in ETUZA.</small></div>}
               <div className="security-note"><Icon name="lock" /><span><b>Encrypted SSH credential storage.</b> Password inasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Haionekani kama plain text kwenye database; ukihariri profile, acha sehemu hii wazi ili kubakiza password iliyopo.</span></div>
               <div className="toggle-grid">
-                <label className="toggle-row"><span><b>Authoritative mode</b><small>Enable authoritative DNS mode</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
+                <label className="toggle-row"><span><b>{form.tunnel_type === "slipstream_ssh" ? "Authoritative Mode" : "Authoritative mode"}</b><small>{form.tunnel_type === "slipstream_ssh" ? "Use authoritative DNS resolution (--authoritative)" : "Enable authoritative DNS mode"}</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
+                {form.tunnel_type === "slipstream_ssh" && <label className="toggle-row"><span><b>GSO (Generic Segmentation Offload)</b><small>Experimental: current bundled Slipstream engine does not implement GSO yet.</small></span><input type="checkbox" checked={form.slipstream_gso} onChange={(e) => setForm({ ...form, slipstream_gso: e.target.checked })} /></label>}
                 <label className="toggle-row"><span><b>Auto-tune</b><small>Allow automatic tunnel tuning</small></span><input type="checkbox" checked={form.auto_tune} onChange={(e) => setForm({ ...form, auto_tune: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Profile enabled</b><small>Make profile visible to authenticated apps</small></span><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Require one-time access code</b><small>After 25 seconds, stop and request a code for this server only</small></span><input type="checkbox" checked={form.access_code_required} onChange={(e) => setForm({ ...form, access_code_required: e.target.checked })} /></label>
