@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     res.setHeader("Allow", "GET, POST");
     return reply(res, 405, { error: "Method not allowed" });
   }
-  const secret = process.env.CRON_SECRET;
+  const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
   const auth = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!secret || !auth || auth[1] !== secret) return reply(res, 401, { error: "Unauthorized" });
 
