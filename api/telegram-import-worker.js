@@ -25,7 +25,7 @@ export default async function handler(req, res) {
   let processed = 0;
   const outcomes = [];
   try {
-    for (let jobIndex = 0; jobIndex < 2; jobIndex++) {
+    for (let jobIndex = 0; jobIndex < 1; jobIndex++) {
       const { data: jobs, error: claimError } = await db.rpc("claim_hub_import_job");
       if (claimError) throw claimError;
       const job = Array.isArray(jobs) ? jobs[0] : null;
@@ -48,7 +48,7 @@ export default async function handler(req, res) {
       let finished = false;
       let lastError = null;
       try {
-        for (let batch = 0; batch < 5; batch++) {
+        for (let batch = 0; batch < 3; batch++) {
           const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
           if (!host) throw new Error("Missing worker host");
           const response = await fetch("https://" + host + "/api/telegram-channel-import", {
