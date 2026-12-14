@@ -83,6 +83,8 @@ export default async function handler(req, res) {
     return reply(res, 200, { ok: true });
   }
 
+  if (req.method === "GET" && !isAdmin) return reply(res, 403, { error: "Admin access required" });
+
   if (req.method === "DELETE") {
     if (!isAdmin) return reply(res, 403, { error: "Admin access required" });
     const { data, error } = await client
