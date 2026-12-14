@@ -29,7 +29,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
     if (!supabase) return;
     let alive = true;
     const refreshJobs = async () => {
-      const { data } = await supabase.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(5);
+      const { data } = await client.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(5);
       if (!alive || !data?.length) return;
       const job = data.find((item: ImportJob) => ["queued", "running"].includes(item.status)) || data[0];
       setActiveJob(job as ImportJob);
