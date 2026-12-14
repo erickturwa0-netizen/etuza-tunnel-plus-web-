@@ -25,7 +25,7 @@ function decrypt(value) {
 async function getAdminClient(req) {
   const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
   const workerUserId = String(req.headers["x-hub-job-user-id"] || "");
-  if (match && process.env.CRON_SECRET && match[1] === process.env.CRON_SECRET && workerUserId) {
+  if (match && process.env.CRON_SECRET && match[1] === (process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET) && workerUserId) {
     const workerUrl = process.env.VITE_SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!workerUrl || !serviceKey) return { error: "Supabase worker configuration is missing", status: 503 };
