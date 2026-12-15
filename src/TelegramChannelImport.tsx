@@ -30,9 +30,10 @@ export default function TelegramChannelImport({ onImported }: Props) {
     if (!client) return;
     let alive = true;
     const refreshJobs = async () => {
-      const { data } = await client.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(5);
+      const { data } = await client.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(20);
       if (!alive || !data?.length) return;
-      const job = data.find((item: ImportJob) => ["queued", "running"].includes(item.status)) || data[0];
+      const job = data.find((item: ImportJob) => item.status === "running") ||
+        data.find((item: ImportJob) => item.status === "queued") || data[0];
       setActiveJob(job as ImportJob);
       if (["completed", "failed", "paused"].includes(job.status)) {
         setTotals({ pages: 0, scanned: Number(job.scanned_count) || 0, videos: Number(job.recognized_count) || 0, imported: Number(job.imported_count) || 0, duplicates: Number(job.duplicate_count) || 0, failed: Number(job.failed_count) || 0, aiProcessed: Number(job.ai_processed_count) || 0 });
