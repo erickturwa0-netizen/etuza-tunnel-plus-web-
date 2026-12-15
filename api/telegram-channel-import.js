@@ -442,7 +442,8 @@ export default async function handler(req, res) {
         const posterCaption = String(pendingPoster?.message || pendingPoster?.text || "").trim().slice(0, 1200);
         const derivedTitle = titleFrom(message, video.fileName);
         const posterTitle = posterCaption.split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
-        const title = posterTitle && /^Telegram movie \d+$/i.test(derivedTitle) ? posterTitle.slice(0, 160) : derivedTitle;
+        const titleIsGeneric = /^(?:Telegram movie \d+|video|movie|file)(?:[ _-]?\d+)?$/i.test(derivedTitle);
+        const title = posterTitle && titleIsGeneric ? posterTitle.slice(0, 160) : derivedTitle;
         videos.push({
           id: message.id,
           title,
