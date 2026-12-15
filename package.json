@@ -13,9 +13,9 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "teleproto": "1.236.0",
-    "@langchain/core": "1.9.5",
+    "@langchain/core": "1.5.5",
     "@langchain/langgraph": "1.8.1",
-    "@langchain/openai": "1.8.10",
+    "@langchain/openai": "1.8.8",
     "zod": "4.6.7"
   },
   "devDependencies": {
