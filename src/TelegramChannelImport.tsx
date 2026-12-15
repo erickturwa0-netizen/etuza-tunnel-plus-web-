@@ -76,9 +76,22 @@ export default function TelegramChannelImport({ onImported }: Props) {
       });
       const { data, error: insertError } = await supabase.from("hub_import_jobs").insert(jobs).select("*");
       if (insertError || !data?.length) throw new Error(insertError?.message || "Imeshindwa kuanzisha background imports.");
-      setActiveJob(data[0] as ImportJob);
-      setSummary("Kazi za import za channel " + data.length + " zimewekwa foleni. Zitasomwa moja baada ya nyingine; zinaendelea server hata ukifunga website au simu.");
 
+      const workerResponse = await fetch("/api/telegram-channel-import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + sessionData.session.access_token,
+        },
+        body: JSON.stringify({ action: "start_queue_worker" }),
+      });
+      const workerPayload = await workerResponse.json().catch(() => ({}));
+      if (!workerResponse.ok) {
+        throw new Error("Channel zimewekwa foleni, lakini worker haijaanza: " + String(workerPayload.error || "Jaribu tena."));
+      }
+
+      setActiveJob(data[0] as ImportJob);
+      setSummary("Kazi za import za channel " + data.length + " zimeanzishwa. Worker anazichakata moja baada ya nyingine; progress itasasishwa hata ukifunga website au simu.");
       setHasMore(false);
       await onImported();
     } catch (e) {
