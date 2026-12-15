@@ -5,7 +5,7 @@ import { supabase } from "./lib/supabase";
 type Props = { onImported: () => Promise<void> | void };
 type ImportResult = { id?: string; title: string; status: string; coverFound?: boolean; coverLink?: string; coverSaving?: boolean; coverError?: string; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
 type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
-type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null };
+type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null; heartbeat_at?: string | null; updated_at?: string | null };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
 
@@ -40,7 +40,10 @@ export default function TelegramChannelImport({ onImported }: Props) {
       // A queued job is never supposed to need another button press. If a
       // serverless continuation was interrupted, the open admin panel nudges
       // the worker again automatically, with a cooldown to avoid duplicates.
-      if (job.status === "queued" && !workerKickRef.current && Date.now() - lastWorkerKickRef.current > 15000) {
+      const heartbeat = job.heartbeat_at || job.updated_at || "";
+      const staleRunning = job.status === "running" && heartbeat &&
+        Date.now() - new Date(heartbeat).getTime() > 100000;
+      if ((job.status === "queued" || staleRunning) && !workerKickRef.current && Date.now() - lastWorkerKickRef.current > 15000) {
         workerKickRef.current = true;
         lastWorkerKickRef.current = Date.now();
         try {
