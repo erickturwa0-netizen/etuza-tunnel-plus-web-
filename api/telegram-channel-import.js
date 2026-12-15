@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { createDecipheriv } from "node:crypto";
+import { createDecipheriv, randomUUID } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
@@ -59,6 +59,36 @@ function parseChannel(value) {
   if (!channel || channel === "c" || channel.startsWith("+") || channel === "joinchat" || !/^[a-zA-Z0-9_]{5,}$/.test(channel)) return null;
   if (parts.length > (parts[0] === "s" ? 2 : 1)) return null;
   return { username: channel, url: "https://t.me/" + channel };
+}
+
+function isPosterImage(message) {
+  const media = message?.media;
+  if (!media) return false;
+  if (media.className === "MessageMediaPhoto") return true;
+  const mime = String(media.document?.mimeType || "").toLowerCase();
+  return mime.startsWith("image/");
+}
+
+async function saveTelegramPoster(client, db, message, channelUsername) {
+  if (!message || !isPosterImage(message)) return null;
+  const raw = await client.downloadMedia(message, {});
+  if (!raw) return null;
+  const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (!bytes.length || bytes.length > 8 * 1024 * 1024) return null;
+
+  const detectedMime = String(message.media?.document?.mimeType || "").split(";")[0].toLowerCase();
+  const contentType = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(detectedMime)
+    ? detectedMime
+    : "image/jpeg";
+  const extension = ({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" })[contentType];
+  const path = "covers/telegram-channel/" + channelUsername + "/" + randomUUID() + "." + extension;
+  const { error } = await db.storage.from("hub-covers").upload(path, bytes, {
+    contentType,
+    upsert: false,
+    cacheControl: "31536000",
+  });
+  if (error) throw error;
+  return db.storage.from("hub-covers").getPublicUrl(path).data.publicUrl || null;
 }
 
 function classifyVideo(message, category = "movie") {
@@ -392,25 +422,43 @@ export default async function handler(req, res) {
     if (!await client.checkAuthorization()) return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena akaunti." });
 
     const entity = await client.getEntity(channel.username);
-    const messages = await client.getMessages(entity, { limit, ...(offsetId ? { offsetId } : {}) });
+    // Fetch one extra older post as context so a poster and its following movie
+    // can still be paired when they fall on opposite sides of an import batch.
+    const messages = await client.getMessages(entity, { limit: limit + 1, ...(offsetId ? { offsetId } : {}) });
+    const pageMessages = (messages || []).slice(0, limit);
+    const orderedPage = [...pageMessages].sort((a, b) => Number(a.id) - Number(b.id));
+    const olderContext = (messages || []).length > limit ? messages[limit] : null;
     const videos = [];
-    let lastMessageId = offsetId;
-    for (const message of messages || []) {
+    let lastMessageId = orderedPage.length ? orderedPage[0].id : offsetId;
+    let pendingPoster = category === "movie" && isPosterImage(olderContext) ? olderContext : null;
+
+    // Telegram returns channel history newest-first. Walk oldest-to-newest so a
+    // standalone poster post is associated only with the immediately following movie.
+    for (const message of orderedPage) {
       if (!message || !message.id) continue;
-      lastMessageId = message.id;
       const video = classifyVideo(message, category);
-      if (!video) continue;
-      const caption = String(message.message || message.text || "").trim().slice(0, 4000);
-      const title = titleFrom(message, video.fileName);
-      videos.push({
-        id: message.id,
-        title,
-        description: "",
-        aiCaption: caption,
-        mimeType: video.mimeType,
-        fileName: video.fileName,
-        sourceUrl: channel.url + "/" + message.id,
-      });
+      if (video) {
+        const caption = String(message.message || message.text || "").trim().slice(0, 4000);
+        const posterCaption = String(pendingPoster?.message || pendingPoster?.text || "").trim().slice(0, 1200);
+        const title = titleFrom(message, video.fileName) || (posterCaption.split(/\\r?\\n/).find(Boolean) || "");
+        videos.push({
+          id: message.id,
+          title,
+          description: "",
+          aiCaption: [posterCaption, caption].filter(Boolean).join("\\n"),
+          posterCaption,
+          posterMessage: pendingPoster,
+          mimeType: video.mimeType,
+          fileName: video.fileName,
+          sourceUrl: channel.url + "/" + message.id,
+        });
+        pendingPoster = null;
+      } else if (category === "movie" && isPosterImage(message)) {
+        pendingPoster = message;
+      } else {
+        // Do not let a poster accidentally attach across another unrelated post.
+        pendingPoster = null;
+      }
     }
 
     const ai = category === "movie" ? await enrichWithEtuzaAI(auth.client, auth.user, videos, category) : { used: false, processed: 0, error: null };
@@ -421,8 +469,17 @@ export default async function handler(req, res) {
         const index = coverCursor++;
         try {
           if (category === "movie") {
+            let telegramPosterUrl = null;
+            if (videos[index].posterMessage) {
+              try {
+                telegramPosterUrl = await saveTelegramPoster(client, auth.client, videos[index].posterMessage, channel.username);
+              } catch {
+                telegramPosterUrl = null;
+              }
+            }
             const metadata = await findCover(baseMovieTitle(videos[index].title), videos[index].category, videos[index].imdbId);
-            videos[index].coverUrl = metadata?.posterUrl || manualCoverUrl || null;
+            videos[index].coverUrl = manualCoverUrl || telegramPosterUrl || metadata?.posterUrl || null;
+            videos[index].coverSource = manualCoverUrl ? "Manual" : telegramPosterUrl ? "Telegram channel poster" : metadata?.source || null;
             if (!videos[index].description && metadata?.overview) videos[index].description = metadata.overview.slice(0, 1200);
           } else videos[index].coverUrl = manualCoverUrl || null;
         } catch { videos[index].coverUrl = manualCoverUrl || null; }
@@ -457,11 +514,11 @@ export default async function handler(req, res) {
         results.push({ title: movie.title, status: "failed", errorCode: insertError?.code || null, errorMessage: String(insertError?.message || "Database insert failed").slice(0, 220), aiStatus: movie.aiStatus || "original" });
       } else {
         imported++;
-        results.push({ title: movie.title, status: "imported", coverFound: Boolean(movie.coverUrl), aiStatus: movie.aiStatus || "original", aiConfidence: movie.aiConfidence ?? null });
+        results.push({ title: movie.title, status: "imported", coverFound: Boolean(movie.coverUrl), coverSource: movie.coverSource || null, posterLinked: Boolean(movie.posterMessage), aiStatus: movie.aiStatus || "original", aiConfidence: movie.aiConfidence ?? null });
       }
     }
 
-    const hasMore = (messages || []).length === limit;
+    const hasMore = (messages || []).length > limit;
     return reply(res, 200, {
       ok: true,
       channelUrl: channel.url,
