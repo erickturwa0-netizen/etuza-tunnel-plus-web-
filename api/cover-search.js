@@ -46,5 +46,5 @@ export default async function handler(req, res) {
   for (const item of await searchCovers(query, category)) add(item);
 
   res.setHeader("Cache-Control", "private, max-age=60");
-  return res.status(200).json({ results, providers: ["iTunes", "Wikipedia", "Cinemeta", "TVmaze", "Jikan"] });
+  return res.status(200).json({ results, providers: ["Movies API", "iTunes", "Wikipedia", "Cinemeta", "TVmaze", "Jikan"] });
 }
