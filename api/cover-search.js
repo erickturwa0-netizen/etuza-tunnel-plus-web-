@@ -96,20 +96,18 @@ export default async function handler(req, res) {
           const updates = {};
           const officialTitle = displayMovieTitle(cover, cleanedTitle);
           const nextTitle = officialTitle || cleanedTitle;
-          if (nextTitle && nextTitle !== originalTitle) {
-            updates.title = nextTitle;
-            titleUpdated++;
-          }
-          if (!String(movie.cover_url || "").trim() && cover?.posterUrl) {
-            updates.cover_url = cover.posterUrl;
-            coverUpdated++;
-          }
+          const didUpdateTitle = Boolean(nextTitle && nextTitle !== originalTitle);
+          const didUpdateCover = Boolean(!String(movie.cover_url || "").trim() && cover?.posterUrl);
+          if (didUpdateTitle) updates.title = nextTitle;
+          if (didUpdateCover) updates.cover_url = cover.posterUrl;
           if (!cover?.posterUrl) noMatch++;
           if (Object.keys(updates).length) {
             updates.updated_at = new Date().toISOString();
             const { error: saveError } = await db.from("hub_content").update(updates).eq("id", movie.id);
             if (saveError) throw saveError;
             updated++;
+            if (didUpdateTitle) titleUpdated++;
+            if (didUpdateCover) coverUpdated++;
             results.push({
               id: movie.id,
               originalTitle,
