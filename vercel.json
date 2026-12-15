@@ -1,1 +1,8 @@
-{}
+{
+  "rewrites": [
+    {
+      "source": "/api/cover-backfill",
+      "destination": "/api/cover-search?__action=backfill"
+    }
+  ]
+}
