@@ -441,13 +441,13 @@ export default async function handler(req, res) {
         const caption = String(message.message || message.text || "").trim().slice(0, 4000);
         const posterCaption = String(pendingPoster?.message || pendingPoster?.text || "").trim().slice(0, 1200);
         const derivedTitle = titleFrom(message, video.fileName);
-        const posterTitle = posterCaption.split(/\\r?\\n/).map(line => line.trim()).find(Boolean) || "";
-        const title = posterTitle && /^Telegram movie \\d+$/i.test(derivedTitle) ? posterTitle.slice(0, 160) : derivedTitle;
+        const posterTitle = posterCaption.split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
+        const title = posterTitle && /^Telegram movie \d+$/i.test(derivedTitle) ? posterTitle.slice(0, 160) : derivedTitle;
         videos.push({
           id: message.id,
           title,
           description: "",
-          aiCaption: [posterCaption, caption].filter(Boolean).join("\\n"),
+          aiCaption: [posterCaption, caption].filter(Boolean).join("\n"),
           posterCaption,
           posterMessage: pendingPoster,
           mimeType: video.mimeType,
