@@ -52,19 +52,32 @@ export default function TelegramChannelImport({ onImported }: Props) {
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      const parsed = new URL(channelUrl.trim());
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      const username = parts[0] === "s" ? parts[1] : parts[0];
-      if (!username || !/^[a-zA-Z0-9_]{5,}$/.test(username)) throw new Error("Weka link sahihi ya public Telegram channel.");
-      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert({
-        created_by: sessionData.session.user.id,
-        channel_url: "https://t.me/" + username,
-        channel_username: username,
-        category,
-        status: "queued",
-        batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
-      }).select("*").single();
-      if (insertError || !data) throw new Error(insertError?.message || "Imeshindwa kuanzisha background import.");
+      const rawLinks = channelUrl.split(/[\n,;]+/).map(value => value.trim()).filter(Boolean);
+      const uniqueLinks = Array.from(new Set(rawLinks));
+      if (!uniqueLinks.length) throw new Error("Weka angalau link moja ya public Telegram channel.");
+      if (uniqueLinks.length > 20) throw new Error("Unaweza kuongeza channel zisizozidi 20 kwa mara moja.");
+      const jobs = uniqueLinks.map(link => {
+        let parsed: URL;
+        try { parsed = new URL(link); } catch { throw new Error("Link si sahihi: " + link); }
+        if (!["https:", "http:"].includes(parsed.protocol) || !["t.me", "www.t.me", "telegram.me", "www.telegram.me"].includes(parsed.hostname.toLowerCase())) {
+          throw new Error("Tumia public Telegram link ya t.me: " + link);
+        }
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        const username = parts[0] === "s" ? parts[1] : parts[0];
+        if (!username || !/^[a-zA-Z0-9_]{5,}$/.test(username)) throw new Error("Weka link ya public channel, si link ya post: " + link);
+        return {
+          created_by: sessionData.session.user.id,
+          channel_url: "https://t.me/" + username,
+          channel_username: username,
+          category,
+          status: "queued",
+          batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
+        };
+      });
+      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert(jobs).select("*");
+      if (insertError || !data?.length) throw new Error(insertError?.message || "Imeshindwa kuanzisha background imports.");
+      setActiveJob(data[0] as ImportJob);
+      setSummary("Kazi za import za channel " + data.length + " zimewekwa foleni. Zitasomwa moja baada ya nyingine; zinaendelea server hata ukifunga website au simu.");
       setActiveJob(data as ImportJob);
       setSummary("Kazi ya import imewekwa foleni. Itaendelea kwenye server hata ukifunga website au simu.");
       setHasMore(false);
@@ -186,8 +199,9 @@ export default function TelegramChannelImport({ onImported }: Props) {
       {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
 
       <form className="hub-form" onSubmit={startBackgroundImport}>
-        <label className="wide">Telegram public channel link
-          <input type="url" value={channelUrl} onChange={e => { setChannelUrl(e.target.value); setOffsetId(0); setHasMore(false); setTotals(emptyTotals); setResults([]); }} placeholder="https://t.me/channelname" required />
+        <label className="wide">Telegram public channel links (weka link moja kwa kila mstari)
+          <textarea rows={4} value={channelUrl} onChange={e => { setChannelUrl(e.target.value); setOffsetId(0); setHasMore(false); setTotals(emptyTotals); setResults([]); }} placeholder={"https://t.me/channel_one\nhttps://t.me/channel_two\nhttps://t.me/channel_three"} required />
+          <small>Unaweza kuongeza hadi channel 20 kwa mara moja. Link za public channel tu; channel zitawekwa foleni moja baada ya nyingine.</small>
         </label>
         <label>Aina ya maudhui
           <select value={category} onChange={e => setCategory(e.target.value as typeof category)}>
