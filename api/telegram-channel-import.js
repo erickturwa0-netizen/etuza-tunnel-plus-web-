@@ -95,6 +95,24 @@ function safeError(error) {
   return "Imeshindikana kusoma channel. Hakikisha link ni public na jaribu tena.";
 }
 
+function detectMoviePart(value) {
+  const text = String(value || "");
+  const match = text.match(/\b(?:part|pt\.?|disc|disk|cd|volume|vol\.?)\s*[-_. ]*([1-9]\d?|i{1,3}|iv)\b/i)
+    || text.match(/\b([1-9])\s*(?:of|\/)\s*[1-9]\b/i);
+  if (!match) return null;
+  const raw = String(match[1] || "");
+  const roman = { i: 1, ii: 2, iii: 3, iv: 4 };
+  const number = roman[raw.toLowerCase()] || Number(raw);
+  return Number.isInteger(number) && number > 0 && number <= 99 ? number : null;
+}
+
+function baseMovieTitle(value) {
+  return String(value || "")
+    .replace(/\s*[-:|]?\s*(?:part|pt\.?|disc|disk|cd|volume|vol\.?)\s*[-_. ]*(?:[1-9]\d?|i{1,3}|iv)\b/ig, " ")
+    .replace(/\s*[-:|]?\s*[1-9]\s*(?:of|\/)\s*[1-9]\b/ig, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
 function titleFrom(message, fileName) {
   const caption = String(message.message || message.text || "").trim();
   const firstLine = caption.split(/\r?\n/).map(s => s.trim()).find(Boolean);
@@ -160,11 +178,11 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
       "You are ETUZA HUB's professional movie metadata editor and translator.",
       "Analyze each Telegram video post and return ONLY valid JSON: {\"items\":[{\"id\":string,\"title\":string,\"year\":number|null,\"imdb_id\":string|null,\"description\":string,\"category\":\"movie\"|\"tv_series\"|\"anime\",\"confidence\":number,\"needs_review\":boolean}]}",
       "LANGUAGE RULE: Write the movie title and every description/caption in natural, correct English. If the source caption is Swahili or any other language, translate its useful meaning into English. Never copy non-English promotional captions into the catalogue.",
-      "TITLE RULE: The title field must contain ONLY the official English/international movie name. Do not include channel names, adverts, emojis, hashtags, quality/resolution, codec, file extension, franchise labels, season/episode/part labels, or extra commentary. Return the release year separately as year. The app will display the final title as Movie Name (YYYY) when a reliable year is known; otherwise display only the name.",
+      "TITLE RULE: Return the official English/international movie title. Preserve a clearly identified installment marker as - Part 1, - Part 2, etc. only when the caption or filename explicitly identifies it. Never invent a part number. Remove channel names, adverts, emojis, hashtags, quality/resolution, codec and file extension. Return release year separately as year. Keep parts of one film series under the same base title and use consistent poster artwork where appropriate.",
       "YEAR RULE: Find the original release year from reliable evidence. Never guess or invent a year. If uncertain, use null and set needs_review=true.",
       "IMDb RULE: Return the official IMDb title ID in imdb_id only when you can identify it reliably (format tt followed by 7–9 digits); otherwise return null. This ID enables the final Cinemeta poster fallback.",
       "DESCRIPTION RULE: Translate the useful movie synopsis/details from the Telegram caption into a short, clear English description. Remove channel promotions, download instructions, links, hashtags, emojis, advertisements and unrelated text. If the caption has no reliable movie description, return an empty string. Do not put the year or technical metadata in description.",
-      "Use the Telegram caption and filename as evidence. Prefer the official English release title. Do not translate proper titles literally when an official English title exists. Keep different films separate.",
+      "Use Telegram caption and filename as evidence. Prefer the official English release title. Detect Part 1/2/3, Part I/II/III, CD1/CD2 or Disc 1/2 only when clearly present. Preserve installment order in the title and do not merge unrelated films with similar names.",
       "The selected category is " + selectedCategory + ". Change it only when the evidence clearly proves another supported category.",
       "Input posts: " + JSON.stringify(input),
     ].join("\n");
@@ -201,7 +219,12 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
         const year = Number(item.year);
         const cleanName = item.title.trim().replace(/\s+/g, " ").replace(/\s*\(?(?:18|19|20|21)\d{2}\)?\s*$/, "").trim().slice(0, 140);
         const validYear = Number.isInteger(year) && year >= 1888 && year <= new Date().getFullYear() + 2;
-        movie.title = validYear ? cleanName + " (" + year + ")" : cleanName;
+        const originalPart = detectMoviePart(movie.aiCaption + " " + movie.fileName + " " + movie.title);
+        const aiPart = detectMoviePart(item.title);
+        const part = originalPart || aiPart;
+        const baseName = cleanName.replace(/\s*[-:|]?\s*(?:part|pt\.?|disc|disk|cd|volume|vol\.?)\s*[-_. ]*(?:[1-9]\d?|i{1,3}|iv)\b/ig, "").trim();
+        movie.partNumber = part;
+        movie.title = (validYear ? baseName + " (" + year + ")" : baseName) + (part ? " - Part " + part : "");
         // Never store the source caption verbatim: it may be in a different language or contain promotions.
         movie.description = typeof item.description === "string" ? item.description.trim().slice(0, 1200) : "";
         if (["movie", "tv_series", "anime"].includes(item.category) && confidence >= 0.78) movie.category = item.category;
@@ -396,8 +419,13 @@ export default async function handler(req, res) {
     const coverWorkers = Array.from({ length: Math.min(3, videos.length) }, async () => {
       while (coverCursor < videos.length) {
         const index = coverCursor++;
-        try { videos[index].coverUrl = category === "movie" ? ((await findCover(videos[index].title, videos[index].category, videos[index].imdbId))?.posterUrl || manualCoverUrl || null) : manualCoverUrl || null; }
-        catch { videos[index].coverUrl = null; }
+        try {
+          if (category === "movie") {
+            const metadata = await findCover(baseMovieTitle(videos[index].title), videos[index].category, videos[index].imdbId);
+            videos[index].coverUrl = metadata?.posterUrl || manualCoverUrl || null;
+            if (!videos[index].description && metadata?.overview) videos[index].description = metadata.overview.slice(0, 1200);
+          } else videos[index].coverUrl = manualCoverUrl || null;
+        } catch { videos[index].coverUrl = manualCoverUrl || null; }
       }
     });
     await Promise.all(coverWorkers);
