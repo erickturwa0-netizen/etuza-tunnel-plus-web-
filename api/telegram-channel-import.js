@@ -183,6 +183,38 @@ function posterMatchesVideo(posterMessage, videoMessage) {
   return overlap / Math.min(posterWords.size, videoWords.size) >= 0.9;
 }
 
+function cleanTelegramMovieTitle(value) {
+  const firstLine = String(value || "").split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
+  return firstLine
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/@[a-z0-9_]{3,}/gi, " ")
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\s*hd|download|watch\s*online|free\s*download)\b/gi, " ")
+    .replace(/[🎬🍿📽️🔥⭐️💯]/gu, " ")
+    .replace(/[|•]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s:;,.!_-]+|[\s:;,.!_-]+$/g, "")
+    .slice(0, 150);
+}
+
+function coverSearchTitles(value) {
+  const cleaned = cleanTelegramMovieTitle(value);
+  const base = baseMovieTitle(cleaned);
+  const segments = base.split(/\s+[-–—:|]\s+/).map(part => part.trim()).filter(Boolean);
+  const alternate = segments.length > 1 ? segments[segments.length - 1] : "";
+  return Array.from(new Set([base, alternate].filter(title => title.length >= 2))).slice(0, 2);
+}
+
+function officialMovieTitle(cover, originalTitle) {
+  if (!cover?.title || Number(cover.score || 0) < 0.82) return "";
+  const yearMatch = String(cover.releaseDate || originalTitle || "").match(/(?:18|19|20|21)\d{2}/);
+  const year = yearMatch?.[0] || "";
+  const name = String(cover.title).replace(/\s*\((?:18|19|20|21)\d{2}\)\s*$/, "").trim();
+  if (!name) return "";
+  const part = detectMoviePart(originalTitle);
+  return (year ? name + " (" + year + ")" : name) + (part ? " - Part " + part : "");
+}
+
 async function findCoversForMovies(movies, category) {
   let cursor = 0;
   const workers = Array.from({ length: Math.min(3, movies.length) }, async () => {
@@ -422,9 +454,9 @@ async function runBackgroundWorker(req, res) {
         duplicate_count: Number(job.duplicate_count || 0) + duplicates,
         failed_count: Number(job.failed_count || 0) + failed,
         ai_processed_count: Number(job.ai_processed_count || 0) + aiProcessed,
-        status: lastError ? "queued" : finished ? "completed" : "queued",
+        status: lastError ? "failed" : finished ? "completed" : "queued",
         last_error: lastError,
-        retry_after: lastError ? new Date(Date.now() + 60000).toISOString() : null,
+        retry_after: null,
         lease_expires_at: null,
         heartbeat_at: new Date().toISOString(),
         completed_at: !lastError && finished ? new Date().toISOString() : null,
@@ -435,7 +467,7 @@ async function runBackgroundWorker(req, res) {
       outcomes.push({ id: job.id, status: update.status, scanned, imported, duplicates, failed, finished, error: lastError });
       // Chain the next short invocation only after a successful batch. This
       // drains the queue without relying on a recurring Cron schedule.
-      if (!lastError) scheduleQueueWorker(req);
+      scheduleQueueWorker(req);
     }
     return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes });
   } catch (error) {
@@ -519,7 +551,7 @@ export default async function handler(req, res) {
         const title = posterTitle && titleIsGeneric ? posterTitle.slice(0, 160) : derivedTitle;
         videos.push({
           id: message.id,
-          title,
+          title: cleanTelegramMovieTitle(title) || title,
           description: "",
           aiCaption: [posterCaption, caption].filter(Boolean).join("\n"),
           posterCaption,
@@ -553,7 +585,15 @@ export default async function handler(req, res) {
                 telegramPosterUrl = null;
               }
             }
-            const metadata = await findCover(baseMovieTitle(videos[index].title), videos[index].category, videos[index].imdbId);
+            let metadata = null;
+            for (const titleQuery of coverSearchTitles(videos[index].title)) {
+              try {
+                metadata = await findCover(titleQuery, videos[index].category, videos[index].imdbId);
+                if (metadata?.posterUrl) break;
+              } catch { /* Try the alternate/international title next. */ }
+            }
+            const officialTitle = officialMovieTitle(metadata, videos[index].title);
+            if (officialTitle) videos[index].title = officialTitle;
             videos[index].coverUrl = manualCoverUrl || telegramPosterUrl || metadata?.posterUrl || null;
             videos[index].coverSource = manualCoverUrl ? "Manual" : telegramPosterUrl ? "Telegram channel poster" : metadata?.source || null;
             if (!videos[index].description && metadata?.overview) videos[index].description = metadata.overview.slice(0, 1200);
