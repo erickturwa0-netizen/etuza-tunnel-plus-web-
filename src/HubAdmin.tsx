@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 import "./hub.css";
 import TelegramChannelImport from "./TelegramChannelImport";
+import HubAiAgent from "./HubAiAgent";
 
 type HubContent = {
   id: string;
@@ -541,7 +542,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
   }
 
   return (
-    <div className="hub-admin">
+    <div className="hub-admin" data-etuza-hub-admin>
       <div className="hub-head">
         <div><div className="hub-eyebrow">ETUZA HUB CONTROL</div><h1>ETUZA HUB</h1><p>Simamia movies, files, access codes na vifaa. Data hizi ziko tofauti na za VPN.</p></div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -561,6 +562,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
         <div><span>Access codes</span><b>{codes.length}</b></div>
         <div><span>Vifaa vyenye access hai</span><b>{activeDevices.length}</b></div>
       </div>
+
+      <HubAiAgent />
 
       <section className="hub-panel">
         <div className="hub-section-title">
@@ -679,17 +682,17 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
       <TelegramChannelImport onImported={refresh} />
 
-      <section className="hub-panel hub-telegram-import-panel">
+      <section className="hub-panel hub-telegram-import-panel" data-etuza-dom="telegram-import">
         <div className="hub-section-title">
           <div><h2>Import Telegram post</h2><p>Bandika link ya Telegram post. ETUZA HUB itahifadhi link na taarifa tu; video, picha na file zitabaki Telegram.</p></div>
         </div>
         {telegramState.status === "connected" ? (
           <form className="hub-form" onSubmit={importTelegramPost}>
             <label className="wide">Telegram post link
-              <input type="url" value={telegramPostUrl} onChange={e => setTelegramPostUrl(e.target.value)} placeholder="https://t.me/channel/123" required />
+              <input data-etuza-dom="telegram-post-url" type="url" value={telegramPostUrl} onChange={e => setTelegramPostUrl(e.target.value)} placeholder="https://t.me/channel/123" required />
             </label>
             <label className="wide">Jina la maudhui (hiari)
-              <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
+              <input data-etuza-dom="telegram-post-title" value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
             </label>
             <div className="wide hub-telegram-auto-cover">
               {telegramCoverSearchBusy ? <p className="hub-telegram-hint">Inatafuta cover moja kwa moja kupitia APIs...</p>
@@ -722,7 +725,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         )}
       </section>
 
-      <section className="hub-panel">
+      <section className="hub-panel" data-etuza-dom="catalog">
         <div className="hub-section-title"><div><h2>Maudhui yaliyopo</h2><p>Admin pekee anaweza kuongeza, kuficha, au kufuta maudhui.</p></div><span className="hub-count">{items.length} items</span></div>
         {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna maudhui. Tumia Import Telegram post hapo juu kuongeza maudhui.</div> : <div className="hub-content-grid">
           {items.map(item => <article className="hub-content-card" key={item.id}>
