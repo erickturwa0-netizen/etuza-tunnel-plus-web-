@@ -76,7 +76,11 @@ export default async function handler(req, res) {
       const yearMatch = String(cover.releaseDate || query || "").match(/(?:18|19|20|21)\d{2}/);
       const year = yearMatch?.[0] || "";
       const name = String(cover.title).replace(/\s*\((?:18|19|20|21)\d{2}\)\s*$/, "").trim();
-      return name ? (year ? name + " (" + year + ")" : name) : "";
+      const partMatch = String(query || "").match(/\b(?:part|pt\.?|disc|disk|cd|volume|vol\.?)\s*[-_. ]*([1-9]\d?|i{1,3}|iv)\b/i);
+      const rawPart = String(partMatch?.[1] || "");
+      const part = ({ i: 1, ii: 2, iii: 3, iv: 4 })[rawPart.toLowerCase()] || Number(rawPart) || 0;
+      const base = name ? (year ? name + " (" + year + ")" : name) : "";
+      return base ? base + (part ? " - Part " + part : "") : "";
     }
 
     let cursor = 0;
@@ -98,8 +102,10 @@ export default async function handler(req, res) {
           const nextTitle = officialTitle || cleanedTitle;
           const didUpdateTitle = Boolean(nextTitle && nextTitle !== originalTitle);
           const didUpdateCover = Boolean(!String(movie.cover_url || "").trim() && cover?.posterUrl);
+          const didUpdateDescription = !String(movie.description || "").trim() && Boolean(cover?.overview);
           if (didUpdateTitle) updates.title = nextTitle;
           if (didUpdateCover) updates.cover_url = cover.posterUrl;
+          if (didUpdateDescription) updates.description = String(cover.overview).trim().slice(0, 1200);
           if (!cover?.posterUrl) noMatch++;
           if (Object.keys(updates).length) {
             updates.updated_at = new Date().toISOString();
