@@ -117,6 +117,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const [telegramAutoCover, setTelegramAutoCover] = useState<{title:string;posterUrl:string;source:string} | null>(null);
   const [telegramCoverSearchBusy, setTelegramCoverSearchBusy] = useState(false);
   const [telegramCoverSearchError, setTelegramCoverSearchError] = useState("");
+  const [coverRepairBusy, setCoverRepairBusy] = useState(false);
+  const [coverRepairProgress, setCoverRepairProgress] = useState("");
   const [telegramImportBusy, setTelegramImportBusy] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState("");
@@ -321,7 +323,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     if (!supabase) return;
     setTelegramImportBusy(true); setError(""); setNotice("");
     try {
-      const coverUrl: string | null = null;
+      const coverUrl: string | null = telegramAutoCover?.posterUrl || null;
       const result = await telegramRequest({
         link: telegramPostUrl.trim(),
         title: telegramPostTitle.trim(),
@@ -388,6 +390,66 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
+  const missingMovieCoverCount = useMemo(() => items.filter(item =>
+    item.content_type === "movie" &&
+    item.content_category === "movie" &&
+    Boolean(item.telegram_source_url) &&
+    !String(item.cover_url || "").trim()
+  ).length, [items]);
+
+  async function repairMissingCovers() {
+    if (!supabase || coverRepairBusy) return;
+    const missingIds = items.filter(item =>
+      item.content_type === "movie" &&
+      item.content_category === "movie" &&
+      Boolean(item.telegram_source_url) &&
+      !String(item.cover_url || "").trim()
+    ).map(item => item.id);
+    if (!missingIds.length) {
+      setNotice("Movie zote za Telegram tayari zina cover.");
+      return;
+    }
+
+    setCoverRepairBusy(true);
+    setCoverRepairProgress("Inaandaa kutafuta cover za " + missingIds.length + " movie...");
+    setError("");
+    setNotice("");
+    let updated = 0;
+    let noMatch = 0;
+    let failed = 0;
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
+      for (let offset = 0; offset < missingIds.length; offset += 6) {
+        const batch = missingIds.slice(offset, offset + 6);
+        const response = await fetch("/api/cover-backfill", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + sessionData.session.access_token,
+          },
+          body: JSON.stringify({ contentIds: batch }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || "Cover repair haikufanikiwa.");
+        updated += Number(result.updated) || 0;
+        noMatch += Number(result.noMatch) || 0;
+        failed += Number(result.failed) || 0;
+        setCoverRepairProgress(
+          "Inatafuta cover " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
+          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Hitilafu " + failed
+        );
+      }
+      await refresh();
+      setNotice("Auto-cover repair imekamilika. Cover zilizowekwa: " + updated +
+        " · Hazikupatikana: " + noMatch + " · Hitilafu: " + failed + ".");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Imeshindikana kurekebisha movie covers.");
+    } finally {
+      setCoverRepairBusy(false);
+      setCoverRepairProgress("");
+    }
+  }
 
   async function deleteContent(item: HubContent) {
     if (!supabase || !window.confirm("Futa " + item.title + " kwenye ETUZA HUB?")) return;
@@ -482,10 +544,16 @@ export default function HubAdmin({ userId }: { userId: string }) {
     <div className="hub-admin">
       <div className="hub-head">
         <div><div className="hub-eyebrow">ETUZA HUB CONTROL</div><h1>ETUZA HUB</h1><p>Simamia movies, files, access codes na vifaa. Data hizi ziko tofauti na za VPN.</p></div>
-        <button className="hub-button secondary" onClick={() => void refresh()} disabled={loading}>↻ Refresh</button>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button className="hub-button primary" onClick={() => void repairMissingCovers()} disabled={coverRepairBusy || missingMovieCoverCount === 0}>
+            {coverRepairBusy ? "Inarekebisha covers..." : "Rekebisha covers (" + missingMovieCoverCount + ")"}
+          </button>
+          <button className="hub-button secondary" onClick={() => void refresh()} disabled={loading || coverRepairBusy}>↻ Refresh</button>
+        </div>
       </div>
       {notice && <div className="hub-alert success">{notice}<button onClick={() => setNotice("")}>×</button></div>}
       {error && <div className="hub-alert error">{error}<button onClick={() => setError("")}>×</button></div>}
+      {coverRepairProgress && <div className="hub-alert success">{coverRepairProgress}</div>}
 
       <div className="hub-stats">
         <div><span>Maudhui yote</span><b>{items.length}</b></div>
