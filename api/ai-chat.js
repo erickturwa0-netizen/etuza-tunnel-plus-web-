@@ -1,3 +1,4 @@
+import handleAgent from "../lib/ai-agent-handler.js";
 import { createClient } from "@supabase/supabase-js";
 
 function send(res, status, body) {
@@ -21,6 +22,7 @@ export default async function handler(req, res) {
     res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
     return res.status(204).end();
   }
+  if (req.method === "POST" && req.body?.mode === "agent") return handleAgent(req, res);
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST, OPTIONS");
     return send(res, 405, { error: "Method not allowed" });
