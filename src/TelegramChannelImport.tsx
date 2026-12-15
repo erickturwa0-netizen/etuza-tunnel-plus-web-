@@ -24,6 +24,8 @@ export default function TelegramChannelImport({ onImported }: Props) {
   const [results, setResults] = useState<ImportResult[]>([]);
   const [activeJob, setActiveJob] = useState<ImportJob | null>(null);
   const stopRef = useRef(false);
+  const workerKickRef = useRef(false);
+  const lastWorkerKickRef = useRef(0);
 
   useEffect(() => {
     const client = supabase;
@@ -35,6 +37,32 @@ export default function TelegramChannelImport({ onImported }: Props) {
       const job = data.find((item: ImportJob) => item.status === "running") ||
         data.find((item: ImportJob) => item.status === "queued") || data[0];
       setActiveJob(job as ImportJob);
+      // A queued job is never supposed to need another button press. If a
+      // serverless continuation was interrupted, the open admin panel nudges
+      // the worker again automatically, with a cooldown to avoid duplicates.
+      if (job.status === "queued" && !workerKickRef.current && Date.now() - lastWorkerKickRef.current > 15000) {
+        workerKickRef.current = true;
+        lastWorkerKickRef.current = Date.now();
+        try {
+          const { data: authData } = await client.auth.getSession();
+          const token = authData.session?.access_token;
+          if (token) {
+            const response = await fetch("/api/telegram-channel-import", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              body: JSON.stringify({ action: "start_queue_worker" }),
+            });
+            if (!response.ok) {
+              const payload = await response.json().catch(() => ({}));
+              setError(String(payload.error || "Worker hajaanza tena. Mfumo utajaribu tena."));
+            }
+          }
+        } catch {
+          // Keep polling; a temporary network error should not stop the job.
+        } finally {
+          workerKickRef.current = false;
+        }
+      }
       if (["completed", "failed", "paused"].includes(job.status)) {
         setTotals({ pages: 0, scanned: Number(job.scanned_count) || 0, videos: Number(job.recognized_count) || 0, imported: Number(job.imported_count) || 0, duplicates: Number(job.duplicate_count) || 0, failed: Number(job.failed_count) || 0, aiProcessed: Number(job.ai_processed_count) || 0 });
         if (job.status === "completed") setSummary("Import ya background imekamilika. Posts " + job.scanned_count + " · Zilizoingizwa " + job.imported_count + " · Duplicate " + job.duplicate_count + " · Zilizoshindwa " + job.failed_count + ".");
@@ -227,14 +255,14 @@ export default function TelegramChannelImport({ onImported }: Props) {
           </select>
         </label>
         <div className="hub-form-actions">
-          <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim()}>
-            {busy ? "Inaweka kazi..." : "＋ Anzisha background import ya movies"}
+          <button className="hub-button primary" type="submit" disabled={busy || !channelUrl.trim() || Boolean(activeJob && ["queued", "running"].includes(activeJob.status))}>
+            {busy ? "Inaweka kazi..." : activeJob && ["queued", "running"].includes(activeJob.status) ? "Import inaendelea yenyewe..." : "＋ Anzisha background import ya movies"}
           </button>
           <button className="hub-button secondary" type="button" onClick={() => void runImport(undefined, false, true)} disabled={busy || !hasMore}>
             Endelea / Resume import yote
           </button>
           {busy && <button className="hub-button secondary" type="button" onClick={() => { stopRef.current = true; }}>Simamisha baada ya kundi hili</button>}
-          <small>Hakuna kikomo cha jumla cha posts. Server huchakata makundi madogo, huhifadhi cursor na kuendelea hata ukurasa ukifungwa. Media hubaki Telegram; Supabase huhifadhi metadata na link pekee.</small>
+          <small>Bonyeza mara moja tu. Mfumo hujianzisha tena kiotomatiki kama worker atasimama katikati; huhitaji kubonyeza Import tena. Hakuna kikomo cha jumla cha posts. Media hubaki Telegram; Supabase huhifadhi metadata na link pekee.</small>
         </div>
       </form>
       {(totals.pages > 0) && <div className="hub-alert success">Jumla mpaka sasa: {totals.imported} movie zimeingizwa · {totals.duplicates} duplicate · {totals.failed} zimeshindwa · {totals.aiProcessed} zimechambuliwa na AI.</div>}
