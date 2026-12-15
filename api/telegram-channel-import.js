@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { waitUntil } from "@vercel/functions";
 import { createDecipheriv, randomUUID } from "node:crypto";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
@@ -150,6 +151,38 @@ function titleFrom(message, fileName) {
   return String(firstLine || fromFile || ("Telegram movie " + message.id)).replace(/^[@#]+/, "").slice(0, 160);
 }
 
+function normalizeMovieCaption(value) {
+  return String(value || "")
+    .split(/\r?\n/).map(line => line.trim()).find(Boolean)
+    ?.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/@[a-z0-9_]{3,}/gi, " ")
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\s*hd|download|watch\s*online|free\s*download)\b/gi, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim() || "";
+}
+
+function posterMatchesVideo(posterMessage, videoMessage) {
+  if (!posterMessage || !videoMessage) return false;
+  const posterCaption = normalizeMovieCaption(posterMessage.message || posterMessage.text);
+  const videoCaption = normalizeMovieCaption(videoMessage.message || videoMessage.text);
+  if (!posterCaption || !videoCaption) return false;
+  const posterYear = posterCaption.match(/\b(?:18|19|20|21)\d{2}\b/)?.[0] || "";
+  const videoYear = videoCaption.match(/\b(?:18|19|20|21)\d{2}\b/)?.[0] || "";
+  if (posterYear && videoYear && posterYear !== videoYear) return false;
+  if (posterCaption === videoCaption) return true;
+  const stopWords = new Set(["the", "and", "la", "el", "los", "las", "de", "del", "un", "una", "a", "an"]);
+  const posterWords = new Set(posterCaption.split(" ").filter(word => word.length > 1 && !stopWords.has(word)));
+  const videoWords = new Set(videoCaption.split(" ").filter(word => word.length > 1 && !stopWords.has(word)));
+  if (!posterWords.size || !videoWords.size) return false;
+  let overlap = 0;
+  for (const word of posterWords) if (videoWords.has(word)) overlap++;
+  return overlap / Math.min(posterWords.size, videoWords.size) >= 0.9;
+}
+
 async function findCoversForMovies(movies, category) {
   let cursor = 0;
   const workers = Array.from({ length: Math.min(3, movies.length) }, async () => {
@@ -284,6 +317,35 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
 }
 export const config = { maxDuration: 60 };
 
+function scheduleQueueWorker(req) {
+  const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
+  if (!secret || !host) {
+    console.error("[hub-import-worker] dispatch_skipped", {
+      hasSecret: Boolean(secret), hasHost: Boolean(host),
+    });
+    return false;
+  }
+  const task = fetch("https://" + host + "/api/telegram-channel-import", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + secret,
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(55000),
+  }).then(async response => {
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(String(payload.error || "Worker dispatch failed").slice(0, 300));
+    }
+  });
+  waitUntil(task.catch(error => {
+    console.error("[hub-import-worker] dispatch_failed", String(error?.message || error).slice(0, 300));
+  }));
+  return true;
+}
+
 async function runBackgroundWorker(req, res) {
   const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
   const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
@@ -321,7 +383,7 @@ async function runBackgroundWorker(req, res) {
       let finished = false;
       let lastError = null;
       try {
-        for (let batch = 0; batch < 3; batch++) {
+        for (let batch = 0; batch < 1; batch++) {
           const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
           if (!host) throw new Error("Missing worker host");
           const response = await fetch("https://" + host + "/api/telegram-channel-import", {
@@ -371,6 +433,9 @@ async function runBackgroundWorker(req, res) {
       const { error: updateError } = await db.from("hub_import_jobs").update(update).eq("id", job.id);
       if (updateError) throw updateError;
       outcomes.push({ id: job.id, status: update.status, scanned, imported, duplicates, failed, finished, error: lastError });
+      // Chain the next short invocation only after a successful batch. This
+      // drains the queue without relying on a recurring Cron schedule.
+      if (!lastError) scheduleQueueWorker(req);
     }
     return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes });
   } catch (error) {
@@ -390,6 +455,13 @@ export default async function handler(req, res) {
   if (auth.error) return reply(res, auth.status, { error: auth.error });
 
   const body = req.body && typeof req.body === "object" ? req.body : {};
+  if (body.action === "start_queue_worker") {
+    const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
+    if (!secret) return reply(res, 503, { error: "Worker secret haijawekwa kwa server environment hii." });
+    if (!scheduleQueueWorker(req)) return reply(res, 503, { error: "Worker haijaweza kuanzishwa. Jaribu tena." });
+    return reply(res, 202, { ok: true, queued: true, message: "Background import worker imeanzishwa." });
+  }
+
   const channel = parseChannel(body.channelUrl);
   if (!channel) return reply(res, 400, { error: "Weka link ya public Telegram channel, mfano https://t.me/channelname." });
   const limit = Math.max(1, Math.min(5, Math.floor(Number(body.limit) || 5)));
@@ -439,7 +511,8 @@ export default async function handler(req, res) {
       const video = classifyVideo(message, category);
       if (video) {
         const caption = String(message.message || message.text || "").trim().slice(0, 4000);
-        const posterCaption = String(pendingPoster?.message || pendingPoster?.text || "").trim().slice(0, 1200);
+        const matchedPoster = posterMatchesVideo(pendingPoster, message) ? pendingPoster : null;
+        const posterCaption = String(matchedPoster?.message || matchedPoster?.text || "").trim().slice(0, 1200);
         const derivedTitle = titleFrom(message, video.fileName);
         const posterTitle = posterCaption.split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
         const titleIsGeneric = /^(?:Telegram movie \d+|video|movie|file)(?:[ _-]?\d+)?$/i.test(derivedTitle);
@@ -450,7 +523,7 @@ export default async function handler(req, res) {
           description: "",
           aiCaption: [posterCaption, caption].filter(Boolean).join("\n"),
           posterCaption,
-          posterMessage: pendingPoster,
+          posterMessage: matchedPoster,
           mimeType: video.mimeType,
           fileName: video.fileName,
           sourceUrl: channel.url + "/" + message.id,
