@@ -351,7 +351,7 @@ export const config = { maxDuration: 60 };
 
 function scheduleQueueWorker(req) {
   const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
+  const host = String(process.env.VERCEL_URL || req.headers["x-forwarded-host"] || req.headers.host || "").trim();
   if (!secret || !host) {
     console.error("[hub-import-worker] dispatch_skipped", {
       hasSecret: Boolean(secret), hasHost: Boolean(host),
@@ -365,15 +365,15 @@ function scheduleQueueWorker(req) {
       Authorization: "Bearer " + secret,
     },
     body: "{}",
-    signal: AbortSignal.timeout(55000),
+    signal: AbortSignal.timeout(12000),
   }).then(async response => {
     if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(String(payload.error || "Worker dispatch failed").slice(0, 300));
+      const responseBody = (await response.text().catch(() => "")).slice(0, 500);
+      throw new Error("HTTP " + response.status + " " + response.statusText + (responseBody ? ": " + responseBody : ""));
     }
   });
   waitUntil(task.catch(error => {
-    console.error("[hub-import-worker] dispatch_failed", String(error?.message || error).slice(0, 300));
+    console.error("[hub-import-worker] dispatch_failed", String(error?.message || error).slice(0, 700));
   }));
   return true;
 }
@@ -475,10 +475,38 @@ async function runBackgroundWorker(req, res) {
   }
 }
 
+function launchQueueWorker(req, res) {
+  const cronAuth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  const workerSecret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
+  if (!workerSecret || !cronAuth || cronAuth[1] !== workerSecret || req.headers["x-hub-job-user-id"]) {
+    return reply(res, 401, { error: "Unauthorized" });
+  }
+
+  // Return immediately to the caller. The batch runs under this invocation's
+  // waitUntil lifecycle; the next batch is queued after the current cursor is saved.
+  const backgroundResponse = {
+    statusCode: 200,
+    body: null,
+    setHeader() { return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  const task = runBackgroundWorker(req, backgroundResponse).then(() => {
+    if (backgroundResponse.statusCode >= 400) {
+      console.error("[hub-import-worker] batch_failed", backgroundResponse.statusCode,
+        JSON.stringify(backgroundResponse.body || {}).slice(0, 700));
+    }
+  }).catch(error => {
+    console.error("[hub-import-worker] batch_crashed", String(error?.message || error).slice(0, 700));
+  });
+  waitUntil(task);
+  return reply(res, 202, { ok: true, scheduled: true, message: "Worker batch imepangwa." });
+}
+
 export default async function handler(req, res) {
   const cronAuth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   const workerSecret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
-  if (req.method === "GET" || (req.method === "POST" && cronAuth && workerSecret && cronAuth[1] === workerSecret && !req.headers["x-hub-job-user-id"])) return runBackgroundWorker(req, res);
+  if (req.method === "GET" || (req.method === "POST" && cronAuth && workerSecret && cronAuth[1] === workerSecret && !req.headers["x-hub-job-user-id"])) return launchQueueWorker(req, res);
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return reply(res, 405, { error: "Method not allowed" });
