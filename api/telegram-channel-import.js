@@ -440,7 +440,9 @@ export default async function handler(req, res) {
       if (video) {
         const caption = String(message.message || message.text || "").trim().slice(0, 4000);
         const posterCaption = String(pendingPoster?.message || pendingPoster?.text || "").trim().slice(0, 1200);
-        const title = titleFrom(message, video.fileName) || (posterCaption.split(/\\r?\\n/).find(Boolean) || "");
+        const derivedTitle = titleFrom(message, video.fileName);
+        const posterTitle = posterCaption.split(/\\r?\\n/).map(line => line.trim()).find(Boolean) || "";
+        const title = posterTitle && /^Telegram movie \\d+$/i.test(derivedTitle) ? posterTitle.slice(0, 160) : derivedTitle;
         videos.push({
           id: message.id,
           title,
