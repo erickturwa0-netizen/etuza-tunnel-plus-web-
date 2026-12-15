@@ -60,24 +60,24 @@ function parseTelegramPost(value) {
 }
 
 function cleanMovieTitle(value) {
-  const firstLine = String(value || "").split(/\\r?\\n/).map(line => line.trim()).find(Boolean) || "";
+  const firstLine = String(value || "").split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
   return firstLine
-    .replace(/https?:\\/\\/\\S+/gi, " ")
+    .replace(/https?:\/\/\S+/gi, " ")
     .replace(/@[a-z0-9_]{3,}/gi, " ")
     .replace(/#[a-z0-9_]+/gi, " ")
-    .replace(/\\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\\s*hd|download|watch\\s*online|free\\s*download)\\b/gi, " ")
+    .replace(/\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\s*hd|download|watch\s*online|free\s*download)\b/gi, " ")
     .replace(/[🎬🍿📽️🔥⭐️💯]/gu, " ")
     .replace(/[|•]+/g, " ")
-    .replace(/\\s+/g, " ")
-    .replace(/^[\\s:;,.!_-]+|[\\s:;,.!_-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s:;,.!_-]+|[\s:;,.!_-]+$/g, "")
     .slice(0, 150);
 }
 
 function officialMovieTitle(cover, query) {
   if (!cover?.title || Number(cover.score || 0) < 0.82) return "";
-  const yearMatch = String(cover.releaseDate || query || "").match(/(?:18|19|20|21)\\d{2}/);
+  const yearMatch = String(cover.releaseDate || query || "").match(/(?:18|19|20|21)\d{2}/);
   const year = yearMatch?.[0] || "";
-  const name = String(cover.title).replace(/\\s*\\((?:18|19|20|21)\\d{2}\\)\\s*$/, "").trim();
+  const name = String(cover.title).replace(/\s*\((?:18|19|20|21)\d{2}\)\s*$/, "").trim();
   return name ? (year ? name + " (" + year + ")" : name) : "";
 }
 
