@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 import { executeHubDomAction, getHubDomSnapshot, type HubDomAction } from "./lib/etuza-hub-dom";
 
@@ -11,7 +12,7 @@ export default function HubAiAgent() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function ask(event: React.FormEvent<HTMLFormElement>) {
+  async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || !prompt.trim()) return;
     setBusy(true);
