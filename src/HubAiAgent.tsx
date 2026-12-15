@@ -21,13 +21,14 @@ export default function HubAiAgent() {
     try {
       const { data, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !data.session?.access_token) throw new Error("Ingia tena kwenye Admin Panel.");
-      const response = await fetch("/api/ai-agent", {
+      const response = await fetch("/api/ai-chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer " + data.session.access_token,
         },
         body: JSON.stringify({
+          mode: "agent",
           prompt: prompt.trim(),
           image_url: imageUrl.trim() || undefined,
           dom_snapshot: getHubDomSnapshot(),
