@@ -46,19 +46,43 @@ export default async function handler(req, res) {
     if (!contentIds.length) return reply(400, { error: "No valid movie IDs were supplied" });
 
     const { data: rows, error: queryError } = await db.from("hub_content")
-      .select("id,title,content_type,content_category,cover_url,telegram_source_url")
+      .select("id,title,description,content_type,content_category,cover_url,telegram_source_url")
       .in("id", contentIds);
     if (queryError) return reply(503, { error: "Imeshindikana kusoma movie zilizopo." });
 
+    // Repair all imported movies, including records that already have a poster.
     const movies = (rows || []).filter(row =>
       row.content_type === "movie" &&
       row.content_category === "movie" &&
-      row.telegram_source_url &&
-      !String(row.cover_url || "").trim()
+      row.telegram_source_url
     );
+
+    function cleanMovieTitle(value) {
+      const firstLine = String(value || "").split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
+      return firstLine
+        .replace(/https?:\/\/\S+/gi, " ")
+        .replace(/@[a-z0-9_]{3,}/gi, " ")
+        .replace(/#[a-z0-9_]+/gi, " ")
+        .replace(/\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\s*hd|download|watch\s*online|free\s*download)\b/gi, " ")
+        .replace(/[🎬🍿📽️🔥⭐️💯]/gu, " ")
+        .replace(/[|•]+/g, " ")
+        .replace(/\s+/g, " ")
+        .replace(/^[\s:;,.!_-]+|[\s:;,.!_-]+$/g, "")
+        .slice(0, 150);
+    }
+
+    function displayMovieTitle(cover, query) {
+      if (!cover?.title || Number(cover.score || 0) < 0.82) return "";
+      const yearMatch = String(cover.releaseDate || query || "").match(/(?:18|19|20|21)\d{2}/);
+      const year = yearMatch?.[0] || "";
+      const name = String(cover.title).replace(/\s*\((?:18|19|20|21)\d{2}\)\s*$/, "").trim();
+      return name ? (year ? name + " (" + year + ")" : name) : "";
+    }
 
     let cursor = 0;
     let updated = 0;
+    let coverUpdated = 0;
+    let titleUpdated = 0;
     let noMatch = 0;
     let failed = 0;
     const results = [];
@@ -66,24 +90,37 @@ export default async function handler(req, res) {
       while (cursor < movies.length) {
         const movie = movies[cursor++];
         try {
-          const cover = await findCover(movie.title, "movie");
-          if (!cover?.posterUrl) {
-            noMatch++;
-            results.push({ id: movie.id, title: movie.title, status: "no_match" });
-            continue;
+          const originalTitle = String(movie.title || "").trim();
+          const cleanedTitle = cleanMovieTitle(originalTitle) || originalTitle;
+          const cover = await findCover(cleanedTitle, "movie");
+          const updates = {};
+          const officialTitle = displayMovieTitle(cover, cleanedTitle);
+          const nextTitle = officialTitle || cleanedTitle;
+          if (nextTitle && nextTitle !== originalTitle) {
+            updates.title = nextTitle;
+            titleUpdated++;
           }
-          const { data: saved, error: saveError } = await db.from("hub_content")
-            .update({ cover_url: cover.posterUrl, updated_at: new Date().toISOString() })
-            .eq("id", movie.id)
-            .or("cover_url.is.null,cover_url.eq.")
-            .select("id")
-            .maybeSingle();
-          if (saveError) throw saveError;
-          if (saved?.id) {
+          if (!String(movie.cover_url || "").trim() && cover?.posterUrl) {
+            updates.cover_url = cover.posterUrl;
+            coverUpdated++;
+          }
+          if (!cover?.posterUrl) noMatch++;
+          if (Object.keys(updates).length) {
+            updates.updated_at = new Date().toISOString();
+            const { error: saveError } = await db.from("hub_content").update(updates).eq("id", movie.id);
+            if (saveError) throw saveError;
             updated++;
-            results.push({ id: movie.id, title: movie.title, status: "updated", source: cover.source });
+            results.push({
+              id: movie.id,
+              originalTitle,
+              title: updates.title || originalTitle,
+              status: "updated",
+              coverSource: updates.cover_url ? cover.source : null,
+              titleUpdated: Boolean(updates.title),
+              coverUpdated: Boolean(updates.cover_url),
+            });
           } else {
-            results.push({ id: movie.id, title: movie.title, status: "skipped" });
+            results.push({ id: movie.id, originalTitle, title: originalTitle, status: cover?.posterUrl ? "already_ok" : "no_match" });
           }
         } catch (error) {
           failed++;
@@ -91,7 +128,7 @@ export default async function handler(req, res) {
             id: movie.id,
             title: movie.title,
             status: "failed",
-            error: String(error?.message || "Cover lookup failed").slice(0, 180),
+            error: String(error?.message || "Movie repair failed").slice(0, 180),
           });
         }
       }
@@ -103,6 +140,8 @@ export default async function handler(req, res) {
       requested: contentIds.length,
       processed: movies.length,
       updated,
+      coverUpdated,
+      titleUpdated,
       noMatch,
       failed,
       skipped: contentIds.length - movies.length,
