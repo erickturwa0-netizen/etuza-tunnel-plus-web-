@@ -78,8 +78,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       if (insertError || !data?.length) throw new Error(insertError?.message || "Imeshindwa kuanzisha background imports.");
       setActiveJob(data[0] as ImportJob);
       setSummary("Kazi za import za channel " + data.length + " zimewekwa foleni. Zitasomwa moja baada ya nyingine; zinaendelea server hata ukifunga website au simu.");
-      setActiveJob(data as ImportJob);
-      setSummary("Kazi ya import imewekwa foleni. Itaendelea kwenye server hata ukifunga website au simu.");
+
       setHasMore(false);
       await onImported();
     } catch (e) {
