@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { supabase } from "./lib/supabase";
 import "./hub.css";
 import TelegramChannelImport from "./TelegramChannelImport";
+import HubAiAgent from "./HubAiAgent";
 
 type HubContent = {
   id: string;
@@ -390,38 +391,38 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
 
   const activeDevices = useMemo(() => devices.filter(d => !d.revoked_at && new Date(d.expires_at).getTime() > Date.now()), [devices]);
-  const missingMovieCoverCount = useMemo(() => items.filter(item =>
+  const importedMovieCount = useMemo(() => items.filter(item =>
     item.content_type === "movie" &&
     item.content_category === "movie" &&
-    Boolean(item.telegram_source_url) &&
-    !String(item.cover_url || "").trim()
+    Boolean(item.telegram_source_url)
   ).length, [items]);
 
   async function repairMissingCovers() {
     if (!supabase || coverRepairBusy) return;
-    const missingIds = items.filter(item =>
+    const importedIds = items.filter(item =>
       item.content_type === "movie" &&
       item.content_category === "movie" &&
-      Boolean(item.telegram_source_url) &&
-      !String(item.cover_url || "").trim()
+      Boolean(item.telegram_source_url)
     ).map(item => item.id);
-    if (!missingIds.length) {
-      setNotice("Movie zote za Telegram tayari zina cover.");
+    if (!importedIds.length) {
+      setNotice("Hakuna movie za Telegram za kurekebisha kwa sasa.");
       return;
     }
 
     setCoverRepairBusy(true);
-    setCoverRepairProgress("Inaandaa kutafuta cover za " + missingIds.length + " movie...");
+    setCoverRepairProgress("Inaandaa kusafisha majina na kutafuta covers za " + importedIds.length + " movie...");
     setError("");
     setNotice("");
     let updated = 0;
+    let coverUpdated = 0;
+    let titleUpdated = 0;
     let noMatch = 0;
     let failed = 0;
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      for (let offset = 0; offset < missingIds.length; offset += 6) {
-        const batch = missingIds.slice(offset, offset + 6);
+      for (let offset = 0; offset < importedIds.length; offset += 6) {
+        const batch = importedIds.slice(offset, offset + 6);
         const response = await fetch("/api/cover-backfill", {
           method: "POST",
           headers: {
@@ -431,20 +432,25 @@ export default function HubAdmin({ userId }: { userId: string }) {
           body: JSON.stringify({ contentIds: batch }),
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || "Cover repair haikufanikiwa.");
+        if (!response.ok) throw new Error(result.error || "Movie title/cover repair haikufanikiwa.");
         updated += Number(result.updated) || 0;
+        coverUpdated += Number(result.coverUpdated) || 0;
+        titleUpdated += Number(result.titleUpdated) || 0;
         noMatch += Number(result.noMatch) || 0;
         failed += Number(result.failed) || 0;
         setCoverRepairProgress(
-          "Inatafuta cover " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
-          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Hitilafu " + failed
+          "Inarekebisha " + Math.min(offset + batch.length, importedIds.length) + "/" + importedIds.length +
+          " · Majina " + titleUpdated + " · Covers " + coverUpdated + " · Hazijapatikana " + noMatch + " · Hitilafu " + failed
         );
       }
       await refresh();
-      setNotice("Auto-cover repair imekamilika. Cover zilizowekwa: " + updated +
-        " · Hazikupatikana: " + noMatch + " · Hitilafu: " + failed + ".");
+      setNotice("Movie zilizokaguliwa: " + importedIds.length +
+        " · Majina yaliyosafishwa: " + titleUpdated +
+        " · Covers zilizowekwa: " + coverUpdated +
+        " · Bila cover inayolingana: " + noMatch +
+        " · Hitilafu: " + failed + ".");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Imeshindikana kurekebisha movie covers.");
+      setError(e instanceof Error ? e.message : "Imeshindikana kurekebisha movie titles/covers.");
     } finally {
       setCoverRepairBusy(false);
       setCoverRepairProgress("");
@@ -541,12 +547,12 @@ export default function HubAdmin({ userId }: { userId: string }) {
   }
 
   return (
-    <div className="hub-admin">
+    <div className="hub-admin" data-etuza-hub-admin>
       <div className="hub-head">
         <div><div className="hub-eyebrow">ETUZA HUB CONTROL</div><h1>ETUZA HUB</h1><p>Simamia movies, files, access codes na vifaa. Data hizi ziko tofauti na za VPN.</p></div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <button className="hub-button primary" onClick={() => void repairMissingCovers()} disabled={coverRepairBusy || missingMovieCoverCount === 0}>
-            {coverRepairBusy ? "Inarekebisha covers..." : "Rekebisha covers (" + missingMovieCoverCount + ")"}
+          <button className="hub-button primary" onClick={() => void repairMissingCovers()} disabled={coverRepairBusy || importedMovieCount === 0}>
+            {coverRepairBusy ? "Inarekebisha covers..." : "Rekebisha majina + covers (" + importedMovieCount + ")"}
           </button>
           <button className="hub-button secondary" onClick={() => void refresh()} disabled={loading || coverRepairBusy}>↻ Refresh</button>
         </div>
@@ -561,6 +567,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
         <div><span>Access codes</span><b>{codes.length}</b></div>
         <div><span>Vifaa vyenye access hai</span><b>{activeDevices.length}</b></div>
       </div>
+
+      <HubAiAgent />
 
       <section className="hub-panel">
         <div className="hub-section-title">
@@ -679,17 +687,17 @@ export default function HubAdmin({ userId }: { userId: string }) {
 
       <TelegramChannelImport onImported={refresh} />
 
-      <section className="hub-panel hub-telegram-import-panel">
+      <section className="hub-panel hub-telegram-import-panel" data-etuza-dom="telegram-import">
         <div className="hub-section-title">
           <div><h2>Import Telegram post</h2><p>Bandika link ya Telegram post. ETUZA HUB itahifadhi link na taarifa tu; video, picha na file zitabaki Telegram.</p></div>
         </div>
         {telegramState.status === "connected" ? (
           <form className="hub-form" onSubmit={importTelegramPost}>
             <label className="wide">Telegram post link
-              <input type="url" value={telegramPostUrl} onChange={e => setTelegramPostUrl(e.target.value)} placeholder="https://t.me/channel/123" required />
+              <input data-etuza-dom="telegram-post-url" type="url" value={telegramPostUrl} onChange={e => setTelegramPostUrl(e.target.value)} placeholder="https://t.me/channel/123" required />
             </label>
             <label className="wide">Jina la maudhui (hiari)
-              <input value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
+              <input data-etuza-dom="telegram-post-title" value={telegramPostTitle} onChange={e => setTelegramPostTitle(e.target.value)} maxLength={160} placeholder="Tumia jina/caption kutoka Telegram kama utaacha wazi" />
             </label>
             <div className="wide hub-telegram-auto-cover">
               {telegramCoverSearchBusy ? <p className="hub-telegram-hint">Inatafuta cover moja kwa moja kupitia APIs...</p>
@@ -722,7 +730,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         )}
       </section>
 
-      <section className="hub-panel">
+      <section className="hub-panel" data-etuza-dom="catalog">
         <div className="hub-section-title"><div><h2>Maudhui yaliyopo</h2><p>Admin pekee anaweza kuongeza, kuficha, au kufuta maudhui.</p></div><span className="hub-count">{items.length} items</span></div>
         {loading ? <div className="hub-empty">Inapakia...</div> : items.length === 0 ? <div className="hub-empty">Bado hakuna maudhui. Tumia Import Telegram post hapo juu kuongeza maudhui.</div> : <div className="hub-content-grid">
           {items.map(item => <article className="hub-content-card" key={item.id}>

@@ -59,6 +59,28 @@ function parseTelegramPost(value) {
   };
 }
 
+function cleanMovieTitle(value) {
+  const firstLine = String(value || "").split(/\r?\n/).map(line => line.trim()).find(Boolean) || "";
+  return firstLine
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/@[a-z0-9_]{3,}/gi, " ")
+    .replace(/#[a-z0-9_]+/gi, " ")
+    .replace(/\b(?:480p|720p|1080p|2160p|4k|hdrip|brrip|bluray|blu-ray|web[- ]?dl|webrip|x264|x265|hevc|hdtv|full\s*hd|download|watch\s*online|free\s*download)\b/gi, " ")
+    .replace(/[🎬🍿📽️🔥⭐️💯]/gu, " ")
+    .replace(/[|•]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s:;,.!_-]+|[\s:;,.!_-]+$/g, "")
+    .slice(0, 150);
+}
+
+function officialMovieTitle(cover, query) {
+  if (!cover?.title || Number(cover.score || 0) < 0.82) return "";
+  const yearMatch = String(cover.releaseDate || query || "").match(/(?:18|19|20|21)\d{2}/);
+  const year = yearMatch?.[0] || "";
+  const name = String(cover.title).replace(/\s*\((?:18|19|20|21)\d{2}\)\s*$/, "").trim();
+  return name ? (year ? name + " (" + year + ")" : name) : "";
+}
+
 function classifyMessage(message) {
   const media = message?.media;
   const mediaClass = media?.className || "";
@@ -186,7 +208,8 @@ export default async function handler(req, res) {
     const caption = String(message.message || message.text || "").trim().slice(0, 4000);
     const fallbackTitle = details.fileName ? details.fileName.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") : "Telegram post " + message.id;
     const derivedTitle = (caption.split("\n").find(line => line.trim()) || fallbackTitle).slice(0, 160);
-    const title = titleOverride || derivedTitle;
+    let title = titleOverride || derivedTitle;
+    if (details.type === "movie") title = cleanMovieTitle(title) || title;
     let coverSource = coverUrl ? "Manual upload" : null;
     if (coverPost) {
       const fetchedCover = await fetchTelegramCoverImage(coverPost);
@@ -200,12 +223,15 @@ export default async function handler(req, res) {
       coverUrl = auth.client.storage.from("hub-covers").getPublicUrl(storagePath).data.publicUrl;
       coverSource = "Telegram post";
     }
-    if (!coverUrl && details.type === "movie") {
+    if (details.type === "movie") {
       try {
         const automaticCover = await findCover(title, requestedCategory);
         if (automaticCover?.posterUrl) {
-          coverUrl = automaticCover.posterUrl;
-          coverSource = automaticCover.source;
+          if (!coverUrl) {
+            coverUrl = automaticCover.posterUrl;
+            coverSource = automaticCover.source;
+          }
+          title = officialMovieTitle(automaticCover, title) || title;
         }
       } catch { /* A missing external cover must not block Telegram import. */ }
     }

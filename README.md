@@ -89,3 +89,21 @@ Only proxies that pass the complete test are returned by the authenticated GET /
 - CRON_SECRET — random secret used to authorize the Vercel Cron scan endpoint; server-side only.
 
 The two SOCKS5-specific secrets have been added to the Vercel project environments. Never add them to VITE_* variables or expose them to the browser. Apply the migration in supabase/migrations/20261213130000_create_socks5_proxy_pool.sql before uploading proxy lists.
+
+
+## ETUZA AI Agent (LangGraph)
+
+The ETUZA HUB Admin includes a scoped AI agent panel. Its backend uses LangGraph.js with an OpenAI-compatible chat-completions provider. The agent can:
+- Search the HUB catalogue using a read-only Supabase query.
+- Inspect a sanitized DOM snapshot of the HUB Admin page.
+- Request only allowlisted browser actions: focus the Telegram post URL/title inputs, or scroll to the Telegram import/catalog sections.
+- Analyze a public HTTPS poster/image URL when the configured model and provider support vision.
+
+The agent is admin-only (checks Supabase `app_metadata.role = admin`). It cannot edit, publish, import, or delete HUB records. The DOM bridge never executes arbitrary selectors or scripts.
+
+Set these server-only Vercel Environment Variables before using it:
+- `ETUZA_AI_AGENT_BASE_URL` — OpenAI-compatible API base URL (for example, a provider's `/v1` endpoint).
+- `ETUZA_AI_AGENT_API_KEY` — provider API key; never prefix with `VITE_`.
+- `ETUZA_AI_AGENT_MODEL` — model identifier. Use a model/provider that supports both tool calling and image input for Vision.
+
+This agent configuration is separate from the existing ViscoDev text-only `/api/ai-chat` configuration. The existing mobile app chat endpoint is unchanged. If the provider does not support OpenAI-compatible tool calls or image input, the agent/vision requests will fail and must not be treated as successful.
