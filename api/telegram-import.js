@@ -223,12 +223,14 @@ export default async function handler(req, res) {
       coverUrl = auth.client.storage.from("hub-covers").getPublicUrl(storagePath).data.publicUrl;
       coverSource = "Telegram post";
     }
-    if (!coverUrl && details.type === "movie") {
+    if (details.type === "movie") {
       try {
         const automaticCover = await findCover(title, requestedCategory);
         if (automaticCover?.posterUrl) {
-          coverUrl = automaticCover.posterUrl;
-          coverSource = automaticCover.source;
+          if (!coverUrl) {
+            coverUrl = automaticCover.posterUrl;
+            coverSource = automaticCover.source;
+          }
           title = officialMovieTitle(automaticCover, title) || title;
         }
       } catch { /* A missing external cover must not block Telegram import. */ }
