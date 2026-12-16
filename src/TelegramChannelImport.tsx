@@ -277,6 +277,20 @@ export default function TelegramChannelImport({ onImported }: Props) {
     heartbeatAgeSeconds !== null && heartbeatAgeSeconds > 100 ? "Heartbeat imechelewa; lease ikishaisha worker ataanzishwa tena." :
     "Worker yuko hai; heartbeat sekunde " + (heartbeatAgeSeconds ?? 0) + " zilizopita.";
 
+  const scanStatusTitle = !activeJob ? "" :
+    activeJob.status === "running" ? "Inaendelea kuscan channel..." :
+    activeJob.status === "queued" && retrySeconds > 0 ? "Bado inascan — inasubiri jaribio linalofuata..." :
+    activeJob.status === "queued" ? "Bado inascan — kazi ipo kwenye foleni..." :
+    activeJob.status === "completed" ? "Import imekamilika!" :
+    activeJob.status === "failed" ? "Scan imesimama kwa hitilafu." :
+    activeJob.status === "paused" ? "Import imesimamishwa." : "Hali ya scan: " + activeJob.status;
+  const scanStatusDetail = !activeJob ? "" :
+    activeJob.status === "completed"
+      ? "Historia yote ya channel iliyopatikana imekaguliwa. Hakuna posts nyingine zilizobaki kwenye scan hii."
+      : ["running", "queued"].includes(activeJob.status)
+        ? "Usibonyeze Import tena. Mfumo unaendelea wenyewe kwenye background. Posts zilizokaguliwa: " + (activeJob.scanned_count || 0) + "; movies zilizotambuliwa: " + (activeJob.recognized_count || 0) + "."
+        : activeJob.last_error || "";
+
   return (
     <section className="hub-panel hub-telegram-import-panel">
       <div className="hub-section-title">
@@ -286,6 +300,9 @@ export default function TelegramChannelImport({ onImported }: Props) {
       {summary && <div className="hub-alert success">{summary}</div>}
       {progress && <div className="hub-alert success">{progress}</div>}
       {activeJob && <>
+        <div className={"hub-alert " + (activeJob.status === "failed" ? "error" : "success")}>
+          <strong>{scanStatusTitle}</strong> {scanStatusDetail}
+        </div>
         <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}</div>
         <div className={"hub-alert " + (activeJob.status === "failed" ? "error" : "success")}>
           <strong>Worker Health:</strong> {workerHealth}
