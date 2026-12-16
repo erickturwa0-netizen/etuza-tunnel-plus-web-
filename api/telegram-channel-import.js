@@ -126,6 +126,29 @@ function safeError(error) {
   return "Imeshindikana kusoma channel. Hakikisha link ni public na jaribu tena.";
 }
 
+const MAX_IMPORT_RETRIES = 5;
+
+function importRetryPlan(job, errorMessage) {
+  const message = String(errorMessage || "Import batch failed").slice(0, 420);
+  const previous = String(job?.last_error || "").match(/\[ETUZA_RETRY:(\d+)\/\d+\]/i);
+  const attempts = Math.max(0, Number(previous?.[1]) || 0) + 1;
+
+  // These require human action (fresh Telegram login, correct credentials or access).
+  const permanent = /session imeisha|session.*invalid|unauthorized|admin access|required|telegram encryption|api credentials|channel haipatikani|channel.*public|supabase.*configuration|worker configuration|import job owner/i.test(message);
+  if (permanent) return { retryable: false, attempts, retryAfter: null, lastError: message };
+
+  const floodWait = message.match(/(?:FLOOD_WAIT_|subiri sekunde\s+)(\d+)/i);
+  const exponentialMs = Math.min(5 * 60 * 1000, 15 * 1000 * (2 ** Math.max(0, attempts - 1)));
+  const requestedWaitMs = floodWait ? Math.max(0, Number(floodWait[1]) * 1000) : 0;
+  const retryAfter = new Date(Date.now() + Math.min(30 * 60 * 1000, Math.max(exponentialMs, requestedWaitMs + 3000))).toISOString();
+  return {
+    retryable: attempts <= MAX_IMPORT_RETRIES,
+    attempts,
+    retryAfter: attempts <= MAX_IMPORT_RETRIES ? retryAfter : null,
+    lastError: "[ETUZA_RETRY:" + attempts + "/" + MAX_IMPORT_RETRIES + "] " + message,
+  };
+}
+
 function detectMoviePart(value) {
   const text = String(value || "");
   const match = text.match(/\b(?:part|pt\.?|disc|disk|cd|volume|vol\.?)\s*[-_. ]*([1-9]\d?|i{1,3}|iv)\b/i)
@@ -445,6 +468,9 @@ async function runBackgroundWorker(req, res) {
         lastError = String(error?.message || "Worker batch failed").slice(0, 500);
       }
 
+      const retry = lastError ? importRetryPlan(job, lastError) : null;
+      const terminalFailure = Boolean(lastError && (!retry?.retryable || retry.attempts > MAX_IMPORT_RETRIES));
+      const checkpointAt = new Date().toISOString();
       const update = {
         cursor_message_id: cursor,
         scanned_count: Number(job.scanned_count || 0) + scanned,
@@ -453,17 +479,38 @@ async function runBackgroundWorker(req, res) {
         duplicate_count: Number(job.duplicate_count || 0) + duplicates,
         failed_count: Number(job.failed_count || 0) + failed,
         ai_processed_count: Number(job.ai_processed_count || 0) + aiProcessed,
-        status: lastError ? "failed" : finished ? "completed" : "queued",
-        last_error: lastError,
-        retry_after: null,
+        status: terminalFailure ? "failed" : lastError ? "queued" : finished ? "completed" : "queued",
+        last_error: lastError ? retry.lastError : null,
+        retry_after: lastError && !terminalFailure ? retry.retryAfter : null,
         lease_expires_at: null,
-        heartbeat_at: new Date().toISOString(),
-        completed_at: !lastError && finished ? new Date().toISOString() : null,
-        updated_at: new Date().toISOString(),
+        heartbeat_at: checkpointAt,
+        completed_at: !lastError && finished ? checkpointAt : null,
+        updated_at: checkpointAt,
       };
       const { error: updateError } = await db.from("hub_import_jobs").update(update).eq("id", job.id);
       if (updateError) throw updateError;
-      outcomes.push({ id: job.id, status: update.status, scanned, imported, duplicates, failed, finished, error: lastError });
+      outcomes.push({
+        id: job.id,
+        status: update.status,
+        scanned,
+        imported,
+        duplicates,
+        failed,
+        finished,
+        error: lastError,
+        retryAfter: update.retry_after,
+        retryAttempts: retry?.attempts || 0,
+      });
+      if (lastError) {
+        console.error("[hub-import-worker] batch_error", JSON.stringify({
+          jobId: job.id,
+          channel: job.channel_username,
+          status: update.status,
+          retryAttempts: retry?.attempts || 0,
+          retryAfter: update.retry_after,
+          message: String(lastError).slice(0, 420),
+        }));
+      }
       // Supabase pg_cron starts the next batch on its next scheduled tick.
     }
     return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes });
