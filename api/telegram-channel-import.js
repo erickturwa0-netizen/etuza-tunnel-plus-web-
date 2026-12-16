@@ -126,7 +126,13 @@ function safeError(error) {
   return "Imeshindikana kusoma channel. Hakikisha link ni public na jaribu tena.";
 }
 
-const MAX_IMPORT_RETRIES = 5;
+const MAX_IMPORT_RETRIES = 8;
+const MAX_IMPORT_BATCH_SIZE = 5;
+
+function retryAttemptsFromJob(job) {
+  const match = String(job?.last_error || "").match(/\[ETUZA_RETRY:(\d+)\/\d+\]/i);
+  return Math.max(0, Number(match?.[1]) || 0);
+}
 
 function importRetryPlan(job, errorMessage) {
   const message = String(errorMessage || "Import batch failed").slice(0, 420);
@@ -140,9 +146,11 @@ function importRetryPlan(job, errorMessage) {
   if (permanent) return { retryable: false, attempts, retryAfter: null, lastError: message };
 
   const floodWait = message.match(/(?:FLOOD_WAIT_|subiri sekunde\s+)(\d+)/i);
-  const exponentialMs = Math.min(5 * 60 * 1000, 15 * 1000 * (2 ** Math.max(0, attempts - 1)));
+  const exponentialMs = Math.min(10 * 60 * 1000, 10 * 1000 * (2 ** Math.max(0, attempts - 1)));
   const requestedWaitMs = floodWait ? Math.max(0, Number(floodWait[1]) * 1000) : 0;
-  const retryAfter = new Date(Date.now() + Math.min(30 * 60 * 1000, Math.max(exponentialMs, requestedWaitMs + 3000))).toISOString();
+  // Add bounded jitter so multiple queued channels do not retry at the same instant.
+  const jitterMs = Math.floor(Math.random() * Math.min(8000, Math.max(1000, exponentialMs * 0.2)));
+  const retryAfter = new Date(Date.now() + Math.min(30 * 60 * 1000, Math.max(exponentialMs + jitterMs, requestedWaitMs + 5000))).toISOString();
   return {
     retryable: attempts <= MAX_IMPORT_RETRIES,
     attempts,
@@ -408,6 +416,9 @@ async function runBackgroundWorker(req, res) {
 
       let cursor = Number(job.cursor_message_id) || 0;
       let scanned = 0, recognized = 0, imported = 0, duplicates = 0, failed = 0, aiProcessed = 0;
+      // After consecutive transient failures, shrink the next retry batch automatically.
+      const previousAttempts = retryAttemptsFromJob(job);
+      const adaptiveBatchLimit = Math.max(1, MAX_IMPORT_BATCH_SIZE - previousAttempts);
       let finished = false;
       let lastError = null;
       try {
@@ -421,7 +432,7 @@ async function runBackgroundWorker(req, res) {
             body: {
               channelUrl: job.channel_url,
               category: job.category,
-              limit: 5,
+              limit: adaptiveBatchLimit,
               offsetId: cursor,
             },
           };
@@ -444,6 +455,11 @@ async function runBackgroundWorker(req, res) {
           duplicates += Number(payload.duplicates) || 0;
           failed += Number(payload.failed) || 0;
           aiProcessed += Number(payload.aiProcessed) || 0;
+          if ((Number(payload.failed) || 0) > 0) {
+            // Keep the cursor unchanged for this page; unique constraints make replay safe,
+            // allowing transient database insert failures to be retried on the next worker tick.
+            throw new Error("Some Telegram posts could not be saved; page will be replayed safely.");
+          }
           const next = Number(payload.nextOffsetId) || 0;
           finished = !payload.hasMore || !next || next === cursor;
           if (next) cursor = next;
@@ -502,6 +518,7 @@ async function runBackgroundWorker(req, res) {
         error: lastError,
         retryAfter: update.retry_after,
         retryAttempts: retry?.attempts || 0,
+        adaptiveBatchLimit,
       });
       if (lastError) {
         console.error("[hub-import-worker] batch_error", JSON.stringify({
@@ -509,6 +526,7 @@ async function runBackgroundWorker(req, res) {
           channel: job.channel_username,
           status: update.status,
           retryAttempts: retry?.attempts || 0,
+          adaptiveBatchLimit,
           retryAfter: update.retry_after,
           message: String(lastError).slice(0, 420),
         }));
