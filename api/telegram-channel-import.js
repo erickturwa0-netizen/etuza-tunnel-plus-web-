@@ -134,7 +134,9 @@ function importRetryPlan(job, errorMessage) {
   const attempts = Math.max(0, Number(previous?.[1]) || 0) + 1;
 
   // These require human action (fresh Telegram login, correct credentials or access).
-  const permanent = /session imeisha|session.*invalid|unauthorized|admin access|required|telegram encryption|api credentials|channel haipatikani|channel.*public|supabase.*configuration|worker configuration|import job owner/i.test(message);
+  // Only explicit authentication, configuration, or access-denied messages are permanent.
+  // The generic safeError text mentions a public channel but can represent transient Telegram network failures.
+  const permanent = /session imeisha|session.*invalid|sign in required|admin access required|unauthorized|telegram encryption is not configured|encrypted telegram setting is invalid|telegram api credentials si sahihi|channel haipatikani kwa akaunti hii|supabase (?:server|worker) configuration is missing|import job owner is not an admin|worker secret haijawekwa/i.test(message);
   if (permanent) return { retryable: false, attempts, retryAfter: null, lastError: message };
 
   const floodWait = message.match(/(?:FLOOD_WAIT_|subiri sekunde\s+)(\d+)/i);
