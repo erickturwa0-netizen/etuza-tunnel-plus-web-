@@ -5,7 +5,7 @@ import { supabase } from "./lib/supabase";
 type Props = { onImported: () => Promise<void> | void };
 type ImportResult = { id?: string; title: string; status: string; coverFound?: boolean; coverLink?: string; coverSaving?: boolean; coverError?: string; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
 type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
-type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null; heartbeat_at?: string | null; updated_at?: string | null };
+type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null; retry_after?: string | null; lease_expires_at?: string | null; heartbeat_at?: string | null; updated_at?: string | null };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
 
@@ -41,9 +41,13 @@ export default function TelegramChannelImport({ onImported }: Props) {
       // serverless continuation was interrupted, the open admin panel nudges
       // the worker again automatically, with a cooldown to avoid duplicates.
       const heartbeat = job.heartbeat_at || job.updated_at || "";
-      const staleRunning = job.status === "running" && heartbeat &&
-        Date.now() - new Date(heartbeat).getTime() > 100000;
-      if ((job.status === "queued" || staleRunning) && !workerKickRef.current && Date.now() - lastWorkerKickRef.current > 15000) {
+      const leaseExpired = job.lease_expires_at
+        ? Date.now() > new Date(job.lease_expires_at).getTime()
+        : Boolean(heartbeat && Date.now() - new Date(heartbeat).getTime() > 100000);
+      const retryReady = !job.retry_after || Date.now() >= new Date(job.retry_after).getTime();
+      const staleRunning = job.status === "running" && leaseExpired;
+      if (((job.status === "queued" && retryReady) || staleRunning) &&
+          !workerKickRef.current && Date.now() - lastWorkerKickRef.current > 20000) {
         workerKickRef.current = true;
         lastWorkerKickRef.current = Date.now();
         try {
@@ -106,7 +110,29 @@ export default function TelegramChannelImport({ onImported }: Props) {
           batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
         };
       });
-      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert(jobs).select("*");
+      const { data: pendingJobs, error: pendingError } = await supabase
+        .from("hub_import_jobs")
+        .select("*")
+        .in("status", ["queued", "running"])
+        .in("channel_url", jobs.map(job => job.channel_url));
+      if (pendingError) throw new Error("Imeshindwa kukagua foleni iliyopo: " + pendingError.message);
+
+      const alreadyActive = new Set(
+        (pendingJobs || [])
+          .filter((item: ImportJob) => item.status === "queued" || item.status === "running")
+          .map((item: ImportJob) => item.channel_url)
+      );
+      const jobsToInsert = jobs.filter(job => !alreadyActive.has(job.channel_url));
+
+      if (!jobsToInsert.length) {
+        const existing = (pendingJobs || []).find((item: ImportJob) => item.status === "running") ||
+          (pendingJobs || [])[0];
+        if (existing) setActiveJob(existing as ImportJob);
+        setSummary("Channel hizi tayari zipo kwenye foleni au zinaendelea. Sijaongeza kazi nyingine ya kurudia.");
+        return;
+      }
+
+      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert(jobsToInsert).select("*");
       if (insertError || !data?.length) throw new Error(insertError?.message || "Imeshindwa kuanzisha background imports.");
 
       const workerResponse = await fetch("/api/telegram-channel-import", {
@@ -123,7 +149,10 @@ export default function TelegramChannelImport({ onImported }: Props) {
       }
 
       setActiveJob(data[0] as ImportJob);
-      setSummary("Kazi za import za channel " + data.length + " zimeanzishwa. Worker anazichakata moja baada ya nyingine; progress itasasishwa hata ukifunga website au simu.");
+      const skippedActive = jobs.length - jobsToInsert.length;
+      setSummary("Kazi za import za channel " + data.length + " zimeanzishwa. " +
+        (skippedActive ? skippedActive + " zilikuwa tayari kwenye foleni na zimerukwa ili kuepuka duplicate. " : "") +
+        "Worker anazichakata moja baada ya nyingine; progress itasasishwa hata ukifunga website au simu.");
       setHasMore(false);
       await onImported();
     } catch (e) {
@@ -232,6 +261,21 @@ export default function TelegramChannelImport({ onImported }: Props) {
     }
   }
 
+  const retrySeconds = activeJob?.retry_after
+    ? Math.max(0, Math.ceil((new Date(activeJob.retry_after).getTime() - Date.now()) / 1000))
+    : 0;
+  const heartbeatAgeSeconds = activeJob?.heartbeat_at
+    ? Math.max(0, Math.floor((Date.now() - new Date(activeJob.heartbeat_at).getTime()) / 1000))
+    : null;
+  const workerHealth = !activeJob ? "" :
+    activeJob.status === "completed" ? "Import imekamilika." :
+    activeJob.status === "failed" ? "Worker imesimama baada ya retries. Kagua ujumbe wa hitilafu." :
+    activeJob.status === "paused" ? "Import imesitishwa kwa makusudi." :
+    activeJob.status === "queued" && retrySeconds > 0 ? "Retry/backoff inasubiri sekunde " + retrySeconds + "; worker atajaribu yenyewe." :
+    activeJob.status === "queued" ? "Kazi iko foleni; auto-resume itamwamsha worker." :
+    heartbeatAgeSeconds !== null && heartbeatAgeSeconds > 100 ? "Heartbeat imechelewa; lease ikishaisha worker ataanzishwa tena." :
+    "Worker yuko hai; heartbeat sekunde " + (heartbeatAgeSeconds ?? 0) + " zilizopita.";
+
   return (
     <section className="hub-panel hub-telegram-import-panel">
       <div className="hub-section-title">
@@ -240,7 +284,13 @@ export default function TelegramChannelImport({ onImported }: Props) {
       {error && <div className="hub-alert error">{error}<button type="button" onClick={() => setError("")}>×</button></div>}
       {summary && <div className="hub-alert success">{summary}</div>}
       {progress && <div className="hub-alert success">{progress}</div>}
-      {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
+      {activeJob && <>
+        <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}</div>
+        <div className={"hub-alert " + (activeJob.status === "failed" ? "error" : "success")}>
+          **Worker Health:** {workerHealth}
+          {activeJob.last_error ? " · Sababu: " + activeJob.last_error : ""}
+        </div>
+      </>}
 
       <form className="hub-form" onSubmit={startBackgroundImport}>
         <label className="wide">Telegram public channel links (weka link moja kwa kila mstari)
