@@ -53,14 +53,68 @@ Deno.serve(async (req: Request) => {
   const path = new URL(req.url).pathname.replace(/\/+$/, "");
 
   if (req.method === "GET" && path.endsWith("/catalog")) {
-    const { data, error } = await admin.from("hub_content")
-      .select("id,title,description,content_type,content_category,sub_category,is_trending,hero_banner_text,hero_banner_order,tmdb_id,tmdb_media_type,cover_url,mime_type,file_name,telegram_source_url,created_at")
-      .eq("is_published", true).order("created_at", { ascending: false });
-    if (error) return reply(503, { error: "Catalog is temporarily unavailable" });
-    return reply(200, { items: (data || []).map(item => ({
-      id: item.id, title: item.title, description: item.description,
-      type: item.content_type, category: item.content_category || item.content_type, subCategory: item.sub_category || null, isTrending: Boolean(item.is_trending), heroBannerText: item.hero_banner_text || "", heroBannerOrder: item.hero_banner_order ?? null, tmdbId: item.tmdb_id ?? null, tmdbMediaType: item.tmdb_media_type || null, coverUrl: item.cover_url, mimeType: item.mime_type, fileName: item.file_name, telegramPostUrl: item.telegram_source_url,
-    })) });
+    // PostgREST has a per-response max-row limit (commonly 1,000).
+    // Fetch stable 500-row pages so older catalog entries are not silently omitted.
+    const pageSize = 500;
+    const rows: Array<{
+      id: string;
+      title: string;
+      description: string | null;
+      content_type: string;
+      content_category: string | null;
+      sub_category: string | null;
+      is_trending: boolean | null;
+      hero_banner_text: string | null;
+      hero_banner_order: number | null;
+      tmdb_id: number | null;
+      tmdb_media_type: string | null;
+      cover_url: string | null;
+      mime_type: string | null;
+      file_name: string | null;
+      telegram_source_url: string | null;
+      created_at: string;
+    }> = [];
+    let offset = 0;
+    let totalCount = 0;
+    let pageCount = 0;
+
+    while (true) {
+      const { data, error, count } = await admin.from("hub_content")
+        .select("id,title,description,content_type,content_category,sub_category,is_trending,hero_banner_text,hero_banner_order,tmdb_id,tmdb_media_type,cover_url,mime_type,file_name,telegram_source_url,created_at", { count: offset === 0 ? "exact" : undefined })
+        .eq("is_published", true)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) {
+        console.error("[hub-catalog] page_fetch_failed", { offset, message: error.message });
+        return reply(503, { error: "Catalog is temporarily unavailable" });
+      }
+
+      const page = data || [];
+      if (offset === 0) totalCount = count ?? page.length;
+      rows.push(...page);
+      pageCount += 1;
+
+      if (page.length < pageSize) break;
+      offset += page.length;
+    }
+
+    console.info("[hub-catalog] catalog_loaded", {
+      totalCount,
+      rowsReturned: rows.length,
+      pageCount,
+      pageSize,
+    });
+
+    return reply(200, {
+      totalCount: totalCount || rows.length,
+      pageCount,
+      items: rows.map(item => ({
+        id: item.id, title: item.title, description: item.description,
+        type: item.content_type, category: item.content_category || item.content_type, subCategory: item.sub_category || null, isTrending: Boolean(item.is_trending), heroBannerText: item.hero_banner_text || "", heroBannerOrder: item.hero_banner_order ?? null, tmdbId: item.tmdb_id ?? null, tmdbMediaType: item.tmdb_media_type || null, coverUrl: item.cover_url, mimeType: item.mime_type, fileName: item.file_name, telegramPostUrl: item.telegram_source_url,
+      })),
+    });
   }
 
   if (req.method === "POST" && path.endsWith("/verify")) {
