@@ -349,35 +349,6 @@ async function enrichWithEtuzaAI(client, user, movies, selectedCategory) {
 }
 export const config = { maxDuration: 60 };
 
-function scheduleQueueWorker(req) {
-  const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
-  const host = String(process.env.VERCEL_URL || req.headers["x-forwarded-host"] || req.headers.host || "").trim();
-  if (!secret || !host) {
-    console.error("[hub-import-worker] dispatch_skipped", {
-      hasSecret: Boolean(secret), hasHost: Boolean(host),
-    });
-    return false;
-  }
-  const task = fetch("https://" + host + "/api/telegram-channel-import", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + secret,
-    },
-    body: "{}",
-    signal: AbortSignal.timeout(12000),
-  }).then(async response => {
-    if (!response.ok) {
-      const responseBody = (await response.text().catch(() => "")).slice(0, 500);
-      throw new Error("HTTP " + response.status + " " + response.statusText + (responseBody ? ": " + responseBody : ""));
-    }
-  });
-  waitUntil(task.catch(error => {
-    console.error("[hub-import-worker] dispatch_failed", String(error?.message || error).slice(0, 700));
-  }));
-  return true;
-}
-
 async function runBackgroundWorker(req, res) {
   const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
   const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
@@ -415,21 +386,33 @@ async function runBackgroundWorker(req, res) {
       let finished = false;
       let lastError = null;
       try {
-        for (let batch = 0; batch < 1; batch++) {
-          const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
-          if (!host) throw new Error("Missing worker host");
-          const response = await fetch("https://" + host + "/api/telegram-channel-import", {
+        for (let batch = 0; batch < 2; batch++) {
+          const batchReq = {
             method: "POST",
             headers: {
-              "Content-Type": "application/json",
-              Authorization: "Bearer " + secret,
+              authorization: "Bearer " + secret,
               "x-hub-job-user-id": job.created_by,
             },
-            body: JSON.stringify({ channelUrl: job.channel_url, category: job.category, limit: 5, offsetId: cursor }),
-            signal: AbortSignal.timeout(25000),
-          });
-          const payload = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(String(payload.error || "Telegram batch failed").slice(0, 300));
+            body: {
+              channelUrl: job.channel_url,
+              category: job.category,
+              limit: 5,
+              offsetId: cursor,
+            },
+          };
+          const batchRes = {
+            statusCode: 200,
+            body: null,
+            setHeader() { return this; },
+            status(code) { this.statusCode = code; return this; },
+            json(body) { this.body = body; return this; },
+          };
+          // Invoke the batch handler in-process; avoid Vercel self-HTTP loops.
+          await handler(batchReq, batchRes);
+          const payload = batchRes.body || {};
+          if (batchRes.statusCode >= 400 || !payload.ok) {
+            throw new Error(String(payload.error || "Telegram batch handler failed").slice(0, 400));
+          }
           scanned += Number(payload.scanned) || 0;
           recognized += Number(payload.videosFound) || 0;
           imported += Number(payload.imported) || 0;
@@ -440,6 +423,22 @@ async function runBackgroundWorker(req, res) {
           finished = !payload.hasMore || !next || next === cursor;
           if (next) cursor = next;
           processed++;
+
+          // Save the cursor and counters after each page so timeouts can resume.
+          const checkpointAt = new Date().toISOString();
+          const { error: checkpointError } = await db.from("hub_import_jobs").update({
+            cursor_message_id: cursor,
+            scanned_count: Number(job.scanned_count || 0) + scanned,
+            recognized_count: Number(job.recognized_count || 0) + recognized,
+            imported_count: Number(job.imported_count || 0) + imported,
+            duplicate_count: Number(job.duplicate_count || 0) + duplicates,
+            failed_count: Number(job.failed_count || 0) + failed,
+            ai_processed_count: Number(job.ai_processed_count || 0) + aiProcessed,
+            heartbeat_at: checkpointAt,
+            lease_expires_at: new Date(Date.now() + 90000).toISOString(),
+            updated_at: checkpointAt,
+          }).eq("id", job.id);
+          if (checkpointError) throw checkpointError;
           if (finished) break;
         }
       } catch (error) {
@@ -465,9 +464,7 @@ async function runBackgroundWorker(req, res) {
       const { error: updateError } = await db.from("hub_import_jobs").update(update).eq("id", job.id);
       if (updateError) throw updateError;
       outcomes.push({ id: job.id, status: update.status, scanned, imported, duplicates, failed, finished, error: lastError });
-      // Chain the next short invocation only after a successful batch. This
-      // drains the queue without relying on a recurring Cron schedule.
-      scheduleQueueWorker(req);
+      // Supabase pg_cron starts the next batch on its next scheduled tick.
     }
     return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes });
   } catch (error) {
@@ -518,8 +515,11 @@ export default async function handler(req, res) {
   if (body.action === "start_queue_worker") {
     const secret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
     if (!secret) return reply(res, 503, { error: "Worker secret haijawekwa kwa server environment hii." });
-    if (!scheduleQueueWorker(req)) return reply(res, 503, { error: "Worker haijaweza kuanzishwa. Jaribu tena." });
-    return reply(res, 202, { ok: true, queued: true, message: "Background import worker imeanzishwa." });
+    const workerReq = {
+      ...req,
+      headers: { ...req.headers, authorization: "Bearer " + secret },
+    };
+    return launchQueueWorker(workerReq, res);
   }
 
   const channel = parseChannel(body.channelUrl);
