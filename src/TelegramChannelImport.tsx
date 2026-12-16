@@ -113,6 +113,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       const { data: pendingJobs, error: pendingError } = await supabase
         .from("hub_import_jobs")
         .select("*")
+        .eq("category", category)
         .in("status", ["queued", "running"])
         .in("channel_url", jobs.map(job => job.channel_url));
       if (pendingError) throw new Error("Imeshindwa kukagua foleni iliyopo: " + pendingError.message);
@@ -287,7 +288,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
       {activeJob && <>
         <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}</div>
         <div className={"hub-alert " + (activeJob.status === "failed" ? "error" : "success")}>
-          **Worker Health:** {workerHealth}
+          <strong>Worker Health:</strong> {workerHealth}
           {activeJob.last_error ? " · Sababu: " + activeJob.last_error : ""}
         </div>
       </>}
