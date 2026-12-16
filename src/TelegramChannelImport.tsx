@@ -32,7 +32,7 @@ export default function TelegramChannelImport({ onImported }: Props) {
     if (!client) return;
     let alive = true;
     const refreshJobs = async () => {
-      const { data } = await client.from("hub_import_jobs").select("*").order("created_at", { ascending: false }).limit(20);
+      const { data } = await client.from("hub_import_jobs").select("*").order("updated_at", { ascending: false }).order("created_at", { ascending: false }).limit(20);
       if (!alive || !data?.length) return;
       const job = data.find((item: ImportJob) => item.status === "running") ||
         data.find((item: ImportJob) => item.status === "queued") || data[0];
