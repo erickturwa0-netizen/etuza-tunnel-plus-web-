@@ -51,7 +51,7 @@ For a single saved SSH credential, the authenticated `GET /api/ssh-secret?profil
 
 ## Device-bound Access Code Gate
 
-The admin console includes an optional global connection gate. When enabled, an unapproved device receives a single persisted 60-second grace window; restarting the app does not reset that window. Admin-generated codes are SHA-256 hashed before storage, redeem once, bind to one Android device identifier, and grant access for the selected duration. Unredeemed codes expire after 24 hours. The mobile app polls the policy endpoint and disconnects when the grace period or approved access expires.
+The admin console includes server-scoped connection gates. An unapproved device receives the configured grace window; restarting the app does not reset that window. Admin-generated codes are SHA-256 hashed before storage. Codes can be one-device (consumed and removed after the first successful redemption) or shared across devices until revoked/expired. Validity can be duration-based, a custom absolute date/time, or permanent. Custom-expiry access ends at the selected timestamp; permanent grants are tracked per device. The mobile app polls the policy endpoint and disconnects when the grace period or approved access expires.
 
 The gate is enforced by the official ETUZA app. For strong protection against modified clients or users extracting shared SSH credentials, configure unique per-device SSH accounts or server-side authorization/quotas on the SSH/Slipstream server as well.
 
