@@ -23,6 +23,7 @@ type Profile = {
   authoritative_mode: boolean;
   auto_tune: boolean;
   slipstream_keep_alive_interval: number;
+  slipstream_idle_timeout_seconds: number;
   slipstream_congestion_control: string;
   slipstream_gso: boolean;
   enabled: boolean;
@@ -61,6 +62,7 @@ type ProfileForm = {
   slipstream_connection_method: string;
   slipstream_socks_username: string;
   slipstream_keep_alive_interval: string;
+  slipstream_idle_timeout_seconds: string;
   slipstream_congestion_control: string;
   slipstream_gso: boolean;
   authoritative_mode: boolean;
@@ -82,6 +84,7 @@ const blankForm: ProfileForm = {
   slipstream_connection_method: "ssh",
   slipstream_socks_username: "",
   slipstream_keep_alive_interval: "5000",
+  slipstream_idle_timeout_seconds: "1800",
   slipstream_congestion_control: "bbr",
   slipstream_gso: false,
   authoritative_mode: true,
@@ -171,7 +174,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -288,6 +291,7 @@ export default function App() {
       slipstream_connection_method: profile.slipstream_connection_method || "ssh",
       slipstream_socks_username: profile.slipstream_socks_username || "",
       slipstream_keep_alive_interval: String(profile.slipstream_keep_alive_interval || 5000),
+      slipstream_idle_timeout_seconds: String(profile.slipstream_idle_timeout_seconds ?? 1800),
       slipstream_congestion_control: profile.slipstream_congestion_control || "bbr",
       slipstream_gso: Boolean(profile.slipstream_gso),
       authoritative_mode: profile.authoritative_mode,
@@ -319,6 +323,11 @@ export default function App() {
       setErrorText("Keep-Alive Interval lazima iwe kati ya 1 na 65535 ms.");
       return;
     }
+    const idleTimeout = Number(form.slipstream_idle_timeout_seconds);
+    if (form.tunnel_type === "slipstream_ssh" && ![0, 1800].includes(idleTimeout)) {
+      setErrorText("QUIC Idle Timeout lazima iwe 1800 seconds au 0 (never timeout).");
+      return;
+    }
     if (form.tunnel_type === "slipstream_ssh" && !["bbr", "dcubic"].includes(form.slipstream_congestion_control)) {
       setErrorText("Chagua congestion control inayoungwa mkono.");
       return;
@@ -340,6 +349,7 @@ export default function App() {
       slipstream_socks_username: useSlipstreamSocks && !clearSlipstreamSocksPassword ? form.slipstream_socks_username.trim() || null : null,
       authoritative_mode: form.authoritative_mode,
       slipstream_keep_alive_interval: form.tunnel_type === "slipstream_ssh" ? keepAlive : 5000,
+      slipstream_idle_timeout_seconds: form.tunnel_type === "slipstream_ssh" ? idleTimeout : 1800,
       slipstream_congestion_control: form.tunnel_type === "slipstream_ssh" ? form.slipstream_congestion_control : "bbr",
       slipstream_gso: form.tunnel_type === "slipstream_ssh" && form.slipstream_gso,
       auto_tune: form.auto_tune,
@@ -709,6 +719,8 @@ export default function App() {
                 {form.tunnel_type === "slipstream_ssh" && <>
                   <label className="wide">Connection Method<select value={form.slipstream_connection_method} onChange={(e) => setForm({ ...form, slipstream_connection_method: e.target.value })}><option value="ssh">SSH over Slipstream</option><option value="socks">SOCKS5 over Slipstream</option></select></label>
                   <label>Keep-Alive Interval (ms)<input type="number" min="1" max="65535" value={form.slipstream_keep_alive_interval} onChange={(e) => setForm({ ...form, slipstream_keep_alive_interval: e.target.value })} /></label>
+                  <label>QUIC Idle Timeout<select value={form.slipstream_idle_timeout_seconds} onChange={(e) => setForm({ ...form, slipstream_idle_timeout_seconds: e.target.value })}><option value="1800">30 minutes (1800 seconds)</option><option value="0">Never timeout (0)</option></select></label>
+                  <small className="wide">0 requests no QUIC idle timeout. The Slipstream endpoint must support this setting for it to take effect.</small>
                   <label>Congestion Control<select value={form.slipstream_congestion_control} onChange={(e) => setForm({ ...form, slipstream_congestion_control: e.target.value })}><option value="bbr">BBR</option><option value="dcubic">DCUBIC</option></select></label>
                 </>}
                 {(form.tunnel_type === "dnstt_ssh" || form.slipstream_connection_method === "ssh") && <>
