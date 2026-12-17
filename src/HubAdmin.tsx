@@ -365,7 +365,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       try {
         const { data, error: sessionError } = await supabase.auth.getSession();
         if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
-        const response = await fetch("/api/cover-search?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(telegramPostCategory), {
+        const response = await fetch("/api/covers?title=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(telegramPostCategory), {
           headers: { Authorization: "Bearer " + data.session.access_token },
         });
         const result = await response.json().catch(() => ({}));
@@ -422,7 +422,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
       for (let offset = 0; offset < missingIds.length; offset += 6) {
         const batch = missingIds.slice(offset, offset + 6);
-        const response = await fetch("/api/cover-backfill", {
+        const response = await fetch("/api/covers", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
