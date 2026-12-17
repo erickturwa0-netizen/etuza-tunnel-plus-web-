@@ -46,7 +46,7 @@ export default async function handler(req, res) {
   // This endpoint deliberately returns enabled profiles to VPN clients.
   const { data, error } = await client
     .from("server_profiles")
-    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
+    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
     .order("sort_order", { ascending: true });
 
@@ -71,6 +71,7 @@ export default async function handler(req, res) {
       authoritative_mode: profile.authoritative_mode,
       auto_tune: profile.auto_tune,
       slipstream_keep_alive_interval: profile.slipstream_keep_alive_interval || 5000,
+      slipstream_idle_timeout_seconds: profile.slipstream_idle_timeout_seconds ?? 1800,
       slipstream_congestion_control: profile.slipstream_congestion_control || "bbr",
       slipstream_gso: Boolean(profile.slipstream_gso),
       enabled: profile.enabled,
