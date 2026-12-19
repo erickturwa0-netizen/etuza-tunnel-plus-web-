@@ -5,7 +5,7 @@ import { supabase } from "./lib/supabase";
 type Props = { onImported: () => Promise<void> | void };
 type ImportResult = { id?: string; title: string; status: string; coverFound?: boolean; coverLink?: string; coverSaving?: boolean; coverError?: string; errorCode?: string | null; errorMessage?: string; aiStatus?: string; aiConfidence?: number | null };
 type Totals = { pages: number; scanned: number; videos: number; imported: number; duplicates: number; failed: number; aiProcessed: number };
-type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null };
+type ImportJob = { id: string; channel_url: string; status: string; scanned_count: number; recognized_count: number; imported_count: number; duplicate_count: number; failed_count: number; ai_processed_count: number; last_error?: string | null; completed_at?: string | null };
 
 const emptyTotals: Totals = { pages: 0, scanned: 0, videos: 0, imported: 0, duplicates: 0, failed: 0, aiProcessed: 0 };
 
@@ -56,17 +56,63 @@ export default function TelegramChannelImport({ onImported }: Props) {
       const parts = parsed.pathname.split("/").filter(Boolean);
       const username = parts[0] === "s" ? parts[1] : parts[0];
       if (!username || !/^[a-zA-Z0-9_]{5,}$/.test(username)) throw new Error("Weka link sahihi ya public Telegram channel.");
-      const { data, error: insertError } = await supabase.from("hub_import_jobs").insert({
-        created_by: sessionData.session.user.id,
-        channel_url: "https://t.me/" + username,
-        channel_username: username,
-        category,
-        status: "queued",
-        batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
-      }).select("*").single();
-      if (insertError || !data) throw new Error(insertError?.message || "Imeshindwa kuanzisha background import.");
-      setActiveJob(data as ImportJob);
-      setSummary("Kazi ya import imewekwa foleni. Itaendelea kwenye server hata ukifunga website au simu.");
+      const canonicalChannelUrl = "https://t.me/" + username;
+      const { data: active, error: activeError } = await supabase.from("hub_import_jobs")
+        .select("*")
+        .eq("channel_url", canonicalChannelUrl)
+        .eq("category", category)
+        .in("status", ["queued", "running"])
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (activeError) throw new Error(activeError.message);
+
+      if (active) {
+        setActiveJob(active as ImportJob);
+        setSummary(active.completed_at
+          ? "Channel hii tayari inafuatiliwa. Movie mpya zitaongezwa bila kugusa zilizopo."
+          : "Import ya channel hii tayari inaendelea; itaendelea na cursor iliyohifadhiwa.");
+      } else {
+        const { data: previous, error: previousError } = await supabase.from("hub_import_jobs")
+          .select("*")
+          .eq("channel_url", canonicalChannelUrl)
+          .eq("category", category)
+          .eq("status", "completed")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (previousError) throw new Error(previousError.message);
+
+        if (previous) {
+          const { data: resumed, error: resumeError } = await supabase.from("hub_import_jobs")
+            .update({
+              status: "queued",
+              completed_at: null,
+              last_error: null,
+              retry_after: null,
+              lease_expires_at: null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", previous.id)
+            .select("*")
+            .single();
+          if (resumeError || !resumed) throw new Error(resumeError?.message || "Imeshindikana kuwasha ufuatiliaji wa channel.");
+          setActiveJob(resumed as ImportJob);
+          setSummary("Channel iliyokwishascan imeanzishiwa ufuatiliaji tena. Archive iliyopo haitafutwa wala kuingizwa upya.");
+        } else {
+          const { data, error: insertError } = await supabase.from("hub_import_jobs").insert({
+            created_by: sessionData.session.user.id,
+            channel_url: canonicalChannelUrl,
+            channel_username: username,
+            category,
+            status: "queued",
+            batch_size: Math.max(5, Math.min(500, Number(batchSize) || 100)),
+          }).select("*").single();
+          if (insertError || !data) throw new Error(insertError?.message || "Imeshindwa kuanzisha background import.");
+          setActiveJob(data as ImportJob);
+          setSummary("Import ya archive imewekwa foleni. Ikimaliza, channel itafuatiliwa yenyewe kwa posts mpya.");
+        }
+      }
       setHasMore(false);
       await onImported();
     } catch (e) {
@@ -178,12 +224,12 @@ export default function TelegramChannelImport({ onImported }: Props) {
   return (
     <section className="hub-panel hub-telegram-import-panel">
       <div className="hub-section-title">
-        <div><h2>Import Telegram Channel nzima</h2><p>Weka public channel link. Bonyeza mara moja kuingiza video posts zote hadi mwisho wa channel. Mfumo hutumia ETUZA AI kusafisha majina kwa Kiingereza, kutambua miaka na sehemu za franchise; cover APIs hutumika kama fallback. Media yenyewe itabaki Telegram.</p></div>
+        <div><h2>Import & Fuatilia Telegram Channel</h2><p>Weka public channel link. Mfumo utaingiza archive iliyopo, kisha utaendelea kuangalia post mpya kila baada ya muda mfupi. Movie zilizopo hazifutwi wala kuondolewa Telegram; ETUZA HUB huhifadhi metadata na link pekee.</p></div>
       </div>
       {error && <div className="hub-alert error">{error}<button type="button" onClick={() => setError("")}>×</button></div>}
       {summary && <div className="hub-alert success">{summary}</div>}
       {progress && <div className="hub-alert success">{progress}</div>}
-      {activeJob && <div className="hub-alert success">Background job: {activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilizoshindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
+      {activeJob && <div className="hub-alert success">{activeJob.status === "running" && activeJob.completed_at ? "Channel inafuatiliwa" : "Background job: " + activeJob.status} · Posts {activeJob.scanned_count || 0} · Zilizotambuliwa {activeJob.recognized_count || 0} · Zilizoingizwa {activeJob.imported_count || 0} · Duplicate {activeJob.duplicate_count || 0} · Zilishindwa {activeJob.failed_count || 0} · AI {activeJob.ai_processed_count || 0}{activeJob.status === "running" && activeJob.completed_at ? " · Posts mpya zinafuatiliwa; zilizopo haziguswi." : ""}{activeJob.last_error ? " · " + activeJob.last_error : ""}</div>}
 
       <form className="hub-form" onSubmit={startBackgroundImport}>
         <label className="wide">Telegram public channel link

@@ -55,7 +55,7 @@ async function backfillHandler(req, res, db) {
   const rawIds = Array.isArray(req.body?.contentIds) ? req.body.contentIds : [];
   const contentIds = Array.from(new Set(rawIds.map(id => String(id || "").trim())
     .filter(id => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))))
-    .slice(0, 6);
+    .slice(0, 12);
   if (!contentIds.length) return reply(res, 400, { error: "No valid movie IDs were supplied" });
 
   const { data: rows, error: queryError } = await db.from("hub_content")
@@ -75,7 +75,7 @@ async function backfillHandler(req, res, db) {
   let noMatch = 0;
   let failed = 0;
   const results = [];
-  const workers = Array.from({ length: Math.min(3, movies.length) }, async () => {
+  const workers = Array.from({ length: Math.min(4, movies.length) }, async () => {
     while (cursor < movies.length) {
       const movie = movies[cursor++];
       try {
