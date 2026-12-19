@@ -110,19 +110,34 @@ async function fetchTelegramCoverImage(parsed) {
   return { bytes, contentType };
 }
 
-function safeTelegramError(error) {
-  const value = String(error?.errorMessage || error?.message || "");
+function safeTelegramError(error, stage) {
+  const value = String(error?.errorMessage || error?.code || error?.message || "");
   if (/FLOOD_WAIT_(\d+)/i.test(value)) {
     const seconds = value.match(/FLOOD_WAIT_(\d+)/i)?.[1] || "baadhi";
     return "Telegram imeweka kikomo cha maombi. Subiri sekunde " + seconds + " kisha ujaribu tena.";
   }
-  if (/CHANNEL_PRIVATE|CHAT_FORBIDDEN|CHANNEL_INVALID|MESSAGE_ID_INVALID/i.test(value)) {
-    return "Post haipatikani kwa akaunti hii. Hakikisha akaunti ya admin ina ruhusa ya kuona post.";
-  }
   if (/AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_DUPLICATED/i.test(value)) {
-    return "Telegram session imeisha. Unganisha tena Telegram kwenye Admin Panel.";
+    return "Telegram session imeisha au imezuiwa. Unganisha tena akaunti ya Telegram kwenye Admin Panel.";
   }
-  return "Imeshindikana kusoma taarifa za Telegram post. Hakikisha link na ruhusa ni sahihi.";
+  if (/CHANNEL_PRIVATE|CHAT_FORBIDDEN|CHANNEL_INVALID|MESSAGE_ID_INVALID|MSG_ID_INVALID|PEER_ID_INVALID|USERNAME_NOT_OCCUPIED|CHAT_ADMIN_REQUIRED/i.test(value)) {
+    return "Akaunti ya Telegram haiwezi kuona post hii. Hakikisha post ni public na akaunti imejiunga ikiwa channel inahitaji ruhusa.";
+  }
+  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|SOCKET|TIMEOUT|NETWORK/i.test(value)) {
+    return "Muunganisho wa Telegram umekatika. Kagua internet au MTProxy kisha ujaribu tena.";
+  }
+  if (stage === "telegram_connect" || stage === "proxy_transport") {
+    return "Imeshindikana kuunganisha Telegram. Kagua MTProxy na mipangilio ya Telegram kisha ujaribu tena.";
+  }
+  if (stage === "telegram_read_post") {
+    return "Telegram imeunganishwa lakini imeshindwa kusoma post. Hakikisha post ipo na akaunti inaweza kuiona.";
+  }
+  if (stage === "cover_fetch") {
+    return "Post imesomwa lakini cover ya Telegram haikuchukuliwa. Jaribu bila kuweka cover post tofauti.";
+  }
+  if (stage === "save_content") {
+    return "Post imesomwa lakini imeshindikana kuihifadhi ETUZA HUB. Kagua ruhusa za database.";
+  }
+  return "Import imeshindwa kwenye hatua ya " + String(stage || "unknown") + ". Angalia Logs za server kwa chanzo.";
 }
 
 export default async function handler(req, res) {
@@ -146,18 +161,21 @@ export default async function handler(req, res) {
     ? String(body.category) : "movie";
 
   let client;
+  let stage = "duplicate_check";
   try {
     const { data: existing, error: existingError } = await auth.client.from("hub_content")
       .select("id,title").eq("telegram_source_url", parsed.url).maybeSingle();
     if (existingError) return reply(res, 503, { error: "Imeshindikana kuangalia post iliyopo." });
     if (existing) return reply(res, 409, { error: "Post hii tayari ipo kwenye ETUZA HUB: " + existing.title, contentId: existing.id });
 
+    stage = "telegram_settings";
     const { data: settings, error: settingsError } = await auth.client.from("hub_telegram_settings")
       .select("api_id_enc,api_hash_enc,session_enc,status,proxy_enabled,proxy_host,proxy_port,proxy_secret_enc").eq("id", 1).maybeSingle();
     if (settingsError || !settings || settings.status !== "connected" || !settings.session_enc) {
       return reply(res, 409, { error: "Unganisha akaunti ya Telegram kwenye Admin Panel kwanza." });
     }
 
+    stage = "telegram_credentials";
     const apiId = Number(decrypt(settings.api_id_enc));
     const apiHash = decrypt(settings.api_hash_enc);
     const session = decrypt(settings.session_enc);
@@ -165,19 +183,24 @@ export default async function handler(req, res) {
       return reply(res, 503, { error: "Telegram API credentials si sahihi. Hifadhi tena API ID/HASH." });
     }
 
+    stage = "proxy_transport";
     const transport = telegramProxyTransport(settings);
     client = new TelegramClient(new StringSession(session), apiId, apiHash, {
       connectionRetries: 2,
       ...(transport ? { transport } : {}),
     });
+    stage = "telegram_connect";
     await client.connect();
+    stage = "telegram_authorization";
     if (!await client.checkAuthorization()) {
       return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena akaunti." });
     }
 
     // Metadata-only lookup. No media bytes are downloaded or uploaded to Supabase.
+    stage = "telegram_read_post";
     const message = await client.getMessageByLink(parsed.url);
     if (!message) return reply(res, 404, { error: "Telegram post haijapatikana." });
+    stage = "classify_media";
     const details = classifyMessage(message);
     if (!details) {
       return reply(res, 422, { error: "Post hii haina picha, video au document inayotambulika." });
@@ -189,6 +212,7 @@ export default async function handler(req, res) {
     const title = titleOverride || derivedTitle;
     let coverSource = coverUrl ? "Manual upload" : null;
     if (coverPost) {
+      stage = "cover_fetch";
       const fetchedCover = await fetchTelegramCoverImage(coverPost);
       const extension = fetchedCover.contentType === "image/png" ? "png" : fetchedCover.contentType === "image/webp" ? "webp" : fetchedCover.contentType === "image/gif" ? "gif" : "jpg";
       const storagePath = "covers/telegram-" + crypto.randomUUID() + "." + extension;
@@ -201,6 +225,7 @@ export default async function handler(req, res) {
       coverSource = "Telegram post";
     }
     if (!coverUrl && details.type === "movie") {
+      stage = "automatic_cover";
       try {
         const automaticCover = await findCover(title, requestedCategory);
         if (automaticCover?.posterUrl) {
@@ -209,6 +234,7 @@ export default async function handler(req, res) {
         }
       } catch { /* A missing external cover must not block Telegram import. */ }
     }
+    stage = "save_content";
     const { data: inserted, error: insertError } = await auth.client.from("hub_content").insert({
       title,
       description: caption,
@@ -243,7 +269,10 @@ export default async function handler(req, res) {
       message: "Link na taarifa za post zimehifadhiwa. Video/file yenyewe imebaki Telegram.",
     });
   } catch (error) {
-    return reply(res, 400, { error: safeTelegramError(error) });
+    const errorCode = String(error?.errorMessage || error?.code || error?.name || "UNKNOWN")
+      .replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 100);
+    console.error("[hub-telegram-import]", JSON.stringify({ stage, errorCode }));
+    return reply(res, 502, { error: safeTelegramError(error, stage) });
   } finally {
     if (client) {
       try { await client.disconnect(); } catch { /* ignore disconnect errors */ }
