@@ -88,16 +88,39 @@ async function backfillHandler(req, res, db) {
   let cursor = 0;
   let updated = 0;
   let noMatch = 0;
+  let providerErrors = 0;
   let failed = 0;
+  const providerErrorCounts = {};
+  const providerErrorSamples = [];
   const results = [];
   const workers = Array.from({ length: Math.min(BACKFILL_CONCURRENCY, movies.length) }, async () => {
     while (cursor < movies.length) {
       const movie = movies[cursor++];
       try {
-        const cover = await findCover(movie.title, "movie");
+        const diagnostics = [];
+        const cover = await findCover(movie.title, "movie", "", diagnostics);
         if (!cover?.posterUrl) {
-          noMatch++;
-          results.push({ id: movie.id, title: movie.title, status: "no_match" });
+          if (diagnostics.length) {
+            providerErrors++;
+            for (const diagnostic of diagnostics) {
+              providerErrorCounts[diagnostic.provider] = (providerErrorCounts[diagnostic.provider] || 0) + 1;
+            }
+            if (providerErrorSamples.length < 12) {
+              providerErrorSamples.push({
+                title: String(movie.title || "").slice(0, 100),
+                providers: diagnostics.slice(0, 4),
+              });
+            }
+            results.push({
+              id: movie.id,
+              title: movie.title,
+              status: "provider_error",
+              providers: diagnostics.slice(0, 4),
+            });
+          } else {
+            noMatch++;
+            results.push({ id: movie.id, title: movie.title, status: "no_match" });
+          }
           continue;
         }
         const { data: saved, error: saveError } = await db.from("hub_content")
@@ -132,6 +155,9 @@ async function backfillHandler(req, res, db) {
     processed: movies.length,
     updated,
     noMatch,
+    providerErrors,
+    providerErrorCounts,
+    providerErrorSamples,
     failed,
     skipped: contentIds.length - movies.length,
     results,
