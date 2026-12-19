@@ -435,6 +435,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
     let updated = 0;
     let noMatch = 0;
     let providerErrors = 0;
+    let unsearchable = 0;
     const providerErrorCounts: Record<string, number> = {};
     let failed = 0;
     try {
@@ -446,7 +447,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       for (let offset = 0; offset < missingIds.length; offset += batchSize) {
         const batch = missingIds.slice(offset, offset + batchSize);
         const batchNumber = Math.floor(offset / batchSize) + 1;
-        let result: { updated?: number; noMatch?: number; providerErrors?: number; providerErrorCounts?: Record<string, number>; failed?: number } | null = null;
+        let result: { updated?: number; noMatch?: number; providerErrors?: number; unsearchable?: number; providerErrorCounts?: Record<string, number>; failed?: number } | null = null;
         let lastRequestError = "Cover service haijibu.";
         let fatalError = false;
 
@@ -492,6 +493,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
             "Fungu " + batchNumber + "/" + totalBatches + " limekwama; linafuata fungu linalofuata. " +
             "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
             " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch +
+            " · Majina yasiyotambulika " + unsearchable +
             " · API errors " + providerErrors + " · Zilizoshindwa " + failed
           );
           continue;
@@ -500,6 +502,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
         updated += Number(result.updated) || 0;
         noMatch += Number(result.noMatch) || 0;
         providerErrors += Number(result.providerErrors) || 0;
+        unsearchable += Number(result.unsearchable) || 0;
         for (const [provider, count] of Object.entries(result.providerErrorCounts || {})) {
           providerErrorCounts[provider] = (providerErrorCounts[provider] || 0) + Number(count || 0);
         }
@@ -508,6 +511,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
           "Fungu " + batchNumber + "/" + totalBatches + " limekamilika (" + batch.length + " movie). " +
           "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
           " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch +
+          " · Majina yasiyotambulika " + unsearchable +
           " · API errors " + providerErrors + " · Zilizoshindwa " + failed
         );
       }
@@ -515,6 +519,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       const providerSummary = Object.entries(providerErrorCounts).map(([name, count]) => name + ": " + count).join(", ");
       setNotice("Cover zilizowekwa: " + updated +
         " · Hazikupatikana kweli: " + noMatch +
+        " · Majina yasiyotambulika: " + unsearchable +
         " · Makosa ya huduma za cover: " + providerErrors +
         (providerSummary ? " (" + providerSummary + ")" : "") +
         " · Hitilafu za database: " + failed +

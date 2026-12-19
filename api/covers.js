@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { findCover, searchCovers } from "../lib/cover-sources.js";
+import { findCover, searchCovers, isSearchableTitle } from "../lib/cover-sources.js";
 
 export const config = { maxDuration: 60 };
 
@@ -89,6 +89,7 @@ async function backfillHandler(req, res, db) {
   let updated = 0;
   let noMatch = 0;
   let providerErrors = 0;
+  let unsearchable = 0;
   let failed = 0;
   const providerErrorCounts = {};
   const providerErrorSamples = [];
@@ -97,6 +98,11 @@ async function backfillHandler(req, res, db) {
     while (cursor < movies.length) {
       const movie = movies[cursor++];
       try {
+        if (!isSearchableTitle(movie.title)) {
+          unsearchable++;
+          results.push({ id: movie.id, title: movie.title, status: "unsearchable" });
+          continue;
+        }
         const diagnostics = [];
         const cover = await findCover(movie.title, "movie", "", diagnostics);
         if (!cover?.posterUrl) {
@@ -156,6 +162,7 @@ async function backfillHandler(req, res, db) {
     updated,
     noMatch,
     providerErrors,
+    unsearchable,
     providerErrorCounts,
     providerErrorSamples,
     failed,
