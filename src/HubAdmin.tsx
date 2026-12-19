@@ -168,6 +168,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
       const response = await fetch("/api/telegram-auth?view=analytics", {
         headers: { Authorization: "Bearer " + sessionData.session.access_token },
+        signal: AbortSignal.timeout(10000),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Analytics haipatikani.");
@@ -515,16 +516,22 @@ export default function HubAdmin({ userId }: { userId: string }) {
           " · API errors " + providerErrors + " · Zilizoshindwa " + failed
         );
       }
-      await refresh();
       const providerSummary = Object.entries(providerErrorCounts).map(([name, count]) => name + ": " + count).join(", ");
-      setNotice("Cover zilizowekwa: " + updated +
+      const completionMessage = "Cover repair imekamilika. Zilizowekwa: " + updated +
         " · Hazikupatikana kweli: " + noMatch +
         " · Majina yasiyotambulika: " + unsearchable +
         " · Makosa ya huduma za cover: " + providerErrors +
         (providerSummary ? " (" + providerSummary + ")" : "") +
         " · Hitilafu za database: " + failed +
-        (batchErrors.length ? " · Mafungu yaliyokwama: " + batchErrors.length + ". Bonyeza repair tena kusindika zilizobaki." : "."));
+        (batchErrors.length ? " · Mafungu yaliyokwama: " + batchErrors.length + ". Bonyeza repair tena kusindika zilizobaki." : ".");
+      setCoverRepairProgress("Imekamilika: " + missingIds.length + "/" + missingIds.length + " movie zimechunguzwa.");
+      setNotice(completionMessage);
       if (batchErrors.length) setError(batchErrors.slice(0, 4).join(" | "));
+      // Refresh is deliberately detached: a slow full-catalog/analytics refresh must
+      // not keep the repair button spinning after all batches have completed.
+      void refresh().catch(refreshError => {
+        setError(refreshError instanceof Error ? "Cover repair imekamilika, lakini refresh imeshindwa: " + refreshError.message : "Cover repair imekamilika, lakini refresh imeshindwa.");
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Imeshindikana kurekebisha movie covers.");
     } finally {
