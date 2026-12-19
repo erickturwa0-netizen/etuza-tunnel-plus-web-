@@ -263,14 +263,19 @@ async function runBackgroundWorker(req, res) {
         continue;
       }
 
+      const watching = Boolean(job.completed_at);
       let cursor = Number(job.cursor_message_id) || 0;
       let scanned = 0, recognized = 0, imported = 0, duplicates = 0, failed = 0, aiProcessed = 0;
       let finished = false;
       let lastError = null;
+      let followStartedAt = null;
       try {
         for (let batch = 0; batch < 3; batch++) {
-          const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
+          const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
           if (!host) throw new Error("Missing worker host");
+          const requestBody = watching
+            ? { channelUrl: job.channel_url, category: job.category, limit: 5, minId: cursor, followMode: true }
+            : { channelUrl: job.channel_url, category: job.category, limit: 5, offsetId: cursor };
           const response = await fetch("https://" + host + "/api/telegram-channel-import", {
             method: "POST",
             headers: {
@@ -278,7 +283,7 @@ async function runBackgroundWorker(req, res) {
               Authorization: "Bearer " + secret,
               "x-hub-job-user-id": job.created_by,
             },
-            body: JSON.stringify({ channelUrl: job.channel_url, category: job.category, limit: 5, offsetId: cursor }),
+            body: JSON.stringify(requestBody),
             signal: AbortSignal.timeout(25000),
           });
           const payload = await response.json().catch(() => ({}));
@@ -290,15 +295,43 @@ async function runBackgroundWorker(req, res) {
           failed += Number(payload.failed) || 0;
           aiProcessed += Number(payload.aiProcessed) || 0;
           const next = Number(payload.nextOffsetId) || 0;
-          finished = !payload.hasMore || !next || next === cursor;
-          if (next) cursor = next;
+          if (watching) {
+            const previousCursor = cursor;
+            const latestMessageId = Number(payload.latestMessageId) || 0;
+            if (latestMessageId > cursor) cursor = latestMessageId;
+            finished = !payload.hasMore || !latestMessageId || latestMessageId <= previousCursor;
+          } else {
+            finished = !payload.hasMore || !next || next === cursor;
+            if (next) cursor = next;
+          }
           processed++;
           if (finished) break;
+        }
+
+        // A completed history import transitions into lightweight new-post monitoring.
+        // Probe the channel's current head once, so older existing posts are not re-imported.
+        if (!lastError && !watching && finished) {
+          const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+          const latestResponse = await fetch("https://" + host + "/api/telegram-channel-import", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + secret,
+              "x-hub-job-user-id": job.created_by,
+            },
+            body: JSON.stringify({ channelUrl: job.channel_url, category: job.category, limit: 1, latestOnly: true }),
+            signal: AbortSignal.timeout(25000),
+          });
+          const latestPayload = await latestResponse.json().catch(() => ({}));
+          if (!latestResponse.ok) throw new Error(String(latestPayload.error || "Telegram latest-post check failed").slice(0, 300));
+          cursor = Number(latestPayload.latestMessageId) || 0;
+          followStartedAt = new Date().toISOString();
         }
       } catch (error) {
         lastError = String(error?.message || "Worker batch failed").slice(0, 500);
       }
 
+      const followActive = watching || (!watching && Boolean(followStartedAt) && !lastError);
       const update = {
         cursor_message_id: cursor,
         scanned_count: Number(job.scanned_count || 0) + scanned,
@@ -307,12 +340,12 @@ async function runBackgroundWorker(req, res) {
         duplicate_count: Number(job.duplicate_count || 0) + duplicates,
         failed_count: Number(job.failed_count || 0) + failed,
         ai_processed_count: Number(job.ai_processed_count || 0) + aiProcessed,
-        status: lastError ? "queued" : finished ? "completed" : "queued",
+        status: lastError ? "queued" : followActive ? "running" : "queued",
         last_error: lastError,
         retry_after: lastError ? new Date(Date.now() + 60000).toISOString() : null,
         lease_expires_at: null,
         heartbeat_at: new Date().toISOString(),
-        completed_at: !lastError && finished ? new Date().toISOString() : null,
+        completed_at: followActive ? (job.completed_at || followStartedAt) : null,
         updated_at: new Date().toISOString(),
       };
       const { error: updateError } = await db.from("hub_import_jobs").update(update).eq("id", job.id);
@@ -369,7 +402,18 @@ export default async function handler(req, res) {
     if (!await client.checkAuthorization()) return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena akaunti." });
 
     const entity = await client.getEntity(channel.username);
-    const messages = await client.getMessages(entity, { limit, ...(offsetId ? { offsetId } : {}) });
+    const latestOnly = body.latestOnly === true;
+    const minId = Math.max(0, Math.floor(Number(body.minId) || 0));
+    const followMode = body.followMode === true;
+    const messages = latestOnly
+      ? await client.getMessages(entity, { limit: 1 })
+      : followMode
+        ? await client.getMessages(entity, { limit, minId, reverse: true })
+        : await client.getMessages(entity, { limit, ...(offsetId ? { offsetId } : {}) });
+    const latestMessageId = (messages || []).reduce((max, message) => Math.max(max, Number(message?.id) || 0), 0);
+    if (latestOnly) {
+      return reply(res, 200, { ok: true, channelUrl: channel.url, latestMessageId });
+    }
     const videos = [];
     let lastMessageId = offsetId;
     for (const message of messages || []) {
@@ -447,6 +491,7 @@ export default async function handler(req, res) {
       aiWarning: ai.error,
       hasMore,
       nextOffsetId: hasMore ? lastMessageId : null,
+      latestMessageId,
       results,
       message: "Movie links na metadata zimehifadhiwa. Video zote zimebaki Telegram; hakuna video iliyopakuliwa au kuhifadhiwa Supabase.",
     });
