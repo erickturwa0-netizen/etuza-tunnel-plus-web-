@@ -438,40 +438,76 @@ export default function HubAdmin({ userId }: { userId: string }) {
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      for (let offset = 0; offset < missingIds.length; offset += 12) {
-        const batch = missingIds.slice(offset, offset + 12);
-        let response: Response | null = null;
+      const batchSize = 200;
+      const totalBatches = Math.ceil(missingIds.length / batchSize);
+      const batchErrors: string[] = [];
+      for (let offset = 0; offset < missingIds.length; offset += batchSize) {
+        const batch = missingIds.slice(offset, offset + batchSize);
+        const batchNumber = Math.floor(offset / batchSize) + 1;
+        let result: { updated?: number; noMatch?: number; failed?: number } | null = null;
+        let lastRequestError = "Cover service haijibu.";
+        let fatalError = false;
+
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            response = await fetch("/api/covers", {
+            const response = await fetch("/api/covers", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
                 Authorization: "Bearer " + sessionData.session.access_token,
               },
               body: JSON.stringify({ contentIds: batch }),
-              signal: AbortSignal.timeout(55000),
+              signal: AbortSignal.timeout(58000),
             });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              lastRequestError = String(payload.error || payload.details || "Cover repair haikufanikiwa (HTTP " + response.status + ").");
+              if ([400, 401, 403].includes(response.status)) {
+                fatalError = true;
+                break;
+              }
+              if (attempt < 2) {
+                await new Promise(resolve => window.setTimeout(resolve, 1200 * (attempt + 1)));
+                continue;
+              }
+              break;
+            }
+            result = payload;
             break;
           } catch (requestError) {
-            if (attempt === 2) throw requestError;
-            await new Promise(resolve => window.setTimeout(resolve, 1200 * (attempt + 1)));
+            lastRequestError = requestError instanceof Error ? requestError.message : "Network error";
+            if (attempt < 2) {
+              await new Promise(resolve => window.setTimeout(resolve, 1200 * (attempt + 1)));
+            }
           }
         }
-        if (!response) throw new Error("Cover service haijajibu baada ya majaribio matatu.");
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || "Cover repair haikufanikiwa.");
+
+        if (!result) {
+          if (fatalError) throw new Error(lastRequestError);
+          failed += batch.length;
+          batchErrors.push("Fungu " + batchNumber + ": " + lastRequestError);
+          setCoverRepairProgress(
+            "Fungu " + batchNumber + "/" + totalBatches + " limekwama; linafuata fungu linalofuata. " +
+            "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
+            " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Zilizoshindwa " + failed
+          );
+          continue;
+        }
+
         updated += Number(result.updated) || 0;
         noMatch += Number(result.noMatch) || 0;
         failed += Number(result.failed) || 0;
         setCoverRepairProgress(
-          "Inatafuta cover " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
-          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Hitilafu " + failed
+          "Fungu " + batchNumber + "/" + totalBatches + " limekamilika (" + batch.length + " movie). " +
+          "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
+          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Zilizoshindwa " + failed
         );
       }
       await refresh();
-      setNotice("Auto-cover repair imekamilika. Cover zilizowekwa: " + updated +
-        " · Hazikupatikana: " + noMatch + " · Hitilafu: " + failed + ".");
+      setNotice("Auto-cover repair imefika mwisho wa mafungu. Cover zilizowekwa: " + updated +
+        " · Hazikupatikana: " + noMatch + " · Hitilafu: " + failed +
+        (batchErrors.length ? " · Mafungu yaliyokwama: " + batchErrors.length + ". Bonyeza repair tena kusindika zilizobaki." : "."));
+      if (batchErrors.length) setError(batchErrors.slice(0, 4).join(" | "));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Imeshindikana kurekebisha movie covers.");
     } finally {

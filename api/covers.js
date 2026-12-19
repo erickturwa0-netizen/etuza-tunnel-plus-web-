@@ -3,6 +3,9 @@ import { findCover, searchCovers } from "../lib/cover-sources.js";
 
 export const config = { maxDuration: 60 };
 
+const MAX_BACKFILL_IDS = 200;
+const BACKFILL_CONCURRENCY = 32;
+
 function reply(res, status, body, cache = "no-store, private") {
   res.setHeader("Cache-Control", cache);
   res.setHeader("Pragma", "no-cache");
@@ -54,14 +57,26 @@ async function searchHandler(req, res, supabase) {
 async function backfillHandler(req, res, db) {
   const rawIds = Array.isArray(req.body?.contentIds) ? req.body.contentIds : [];
   const contentIds = Array.from(new Set(rawIds.map(id => String(id || "").trim())
-    .filter(id => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))))
-    .slice(0, 12);
-  if (!contentIds.length) return reply(res, 400, { error: "No valid movie IDs were supplied" });
+    .filter(id => /^[a-zA-Z0-9_-]{1,128}$/.test(id))))
+    .slice(0, MAX_BACKFILL_IDS);
+  if (!contentIds.length) {
+    return reply(res, 400, { error: "Hakuna ID halali za movie zilizotumwa. Tuma hadi movie 200 kwa kila fungu." });
+  }
 
   const { data: rows, error: queryError } = await db.from("hub_content")
     .select("id,title,content_type,content_category,cover_url,telegram_source_url")
     .in("id", contentIds);
-  if (queryError) return reply(res, 503, { error: "Imeshindikana kusoma movie zilizopo." });
+  if (queryError) {
+    console.error("[hub-cover-repair]", JSON.stringify({
+      stage: "load_movies",
+      code: String(queryError.code || "DB_ERROR").slice(0, 40),
+      message: String(queryError.message || "Database query failed").slice(0, 180),
+    }));
+    return reply(res, 503, {
+      error: "Imeshindikana kusoma movie zilizopo kwenye database.",
+      details: String(queryError.message || "Database query failed").slice(0, 180),
+    });
+  }
 
   const movies = (rows || []).filter(row =>
     row.content_type === "movie" &&
@@ -75,7 +90,7 @@ async function backfillHandler(req, res, db) {
   let noMatch = 0;
   let failed = 0;
   const results = [];
-  const workers = Array.from({ length: Math.min(4, movies.length) }, async () => {
+  const workers = Array.from({ length: Math.min(BACKFILL_CONCURRENCY, movies.length) }, async () => {
     while (cursor < movies.length) {
       const movie = movies[cursor++];
       try {
@@ -113,6 +128,7 @@ async function backfillHandler(req, res, db) {
   return reply(res, 200, {
     ok: true,
     requested: contentIds.length,
+    maxBatchSize: MAX_BACKFILL_IDS,
     processed: movies.length,
     updated,
     noMatch,
