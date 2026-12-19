@@ -434,6 +434,8 @@ export default function HubAdmin({ userId }: { userId: string }) {
     setNotice("");
     let updated = 0;
     let noMatch = 0;
+    let providerErrors = 0;
+    const providerErrorCounts: Record<string, number> = {};
     let failed = 0;
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
@@ -444,7 +446,7 @@ export default function HubAdmin({ userId }: { userId: string }) {
       for (let offset = 0; offset < missingIds.length; offset += batchSize) {
         const batch = missingIds.slice(offset, offset + batchSize);
         const batchNumber = Math.floor(offset / batchSize) + 1;
-        let result: { updated?: number; noMatch?: number; failed?: number } | null = null;
+        let result: { updated?: number; noMatch?: number; providerErrors?: number; providerErrorCounts?: Record<string, number>; failed?: number } | null = null;
         let lastRequestError = "Cover service haijibu.";
         let fatalError = false;
 
@@ -489,23 +491,33 @@ export default function HubAdmin({ userId }: { userId: string }) {
           setCoverRepairProgress(
             "Fungu " + batchNumber + "/" + totalBatches + " limekwama; linafuata fungu linalofuata. " +
             "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
-            " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Zilizoshindwa " + failed
+            " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch +
+            " · API errors " + providerErrors + " · Zilizoshindwa " + failed
           );
           continue;
         }
 
         updated += Number(result.updated) || 0;
         noMatch += Number(result.noMatch) || 0;
+        providerErrors += Number(result.providerErrors) || 0;
+        for (const [provider, count] of Object.entries(result.providerErrorCounts || {})) {
+          providerErrorCounts[provider] = (providerErrorCounts[provider] || 0) + Number(count || 0);
+        }
         failed += Number(result.failed) || 0;
         setCoverRepairProgress(
           "Fungu " + batchNumber + "/" + totalBatches + " limekamilika (" + batch.length + " movie). " +
           "Movie " + Math.min(offset + batch.length, missingIds.length) + "/" + missingIds.length +
-          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch + " · Zilizoshindwa " + failed
+          " · Zilizowekwa " + updated + " · Hazikupatikana " + noMatch +
+          " · API errors " + providerErrors + " · Zilizoshindwa " + failed
         );
       }
       await refresh();
-      setNotice("Auto-cover repair imefika mwisho wa mafungu. Cover zilizowekwa: " + updated +
-        " · Hazikupatikana: " + noMatch + " · Hitilafu: " + failed +
+      const providerSummary = Object.entries(providerErrorCounts).map(([name, count]) => name + ": " + count).join(", ");
+      setNotice("Cover zilizowekwa: " + updated +
+        " · Hazikupatikana kweli: " + noMatch +
+        " · Makosa ya huduma za cover: " + providerErrors +
+        (providerSummary ? " (" + providerSummary + ")" : "") +
+        " · Hitilafu za database: " + failed +
         (batchErrors.length ? " · Mafungu yaliyokwama: " + batchErrors.length + ". Bonyeza repair tena kusindika zilizobaki." : "."));
       if (batchErrors.length) setError(batchErrors.slice(0, 4).join(" | "));
     } catch (e) {
