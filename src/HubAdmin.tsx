@@ -132,8 +132,26 @@ export default function HubAdmin({ userId }: { userId: string }) {
   const refresh = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
+    const contentPromise = (async () => {
+      const allRows: HubContent[] = [];
+      let offset = 0;
+      const pageSize = 500;
+      while (true) {
+        const page = await supabase.from("hub_content")
+          .select("id,title,description,content_type,content_category,sub_category,is_trending,hero_banner_text,cover_url,media_url,download_url,media_path,file_name,telegram_source_url,is_published,created_at")
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (page.error) return { data: null, error: page.error };
+        const rows = page.data || [];
+        allRows.push(...rows as HubContent[]);
+        if (rows.length < pageSize) break;
+        offset += rows.length;
+      }
+      return { data: allRows, error: null };
+    })();
     const [contentResult, codeResult, deviceResult, settingsResult] = await Promise.all([
-      supabase.from("hub_content").select("id,title,description,content_type,content_category,sub_category,is_trending,hero_banner_text,cover_url,media_url,download_url,media_path,file_name,telegram_source_url,is_published,created_at").order("created_at", { ascending: false }),
+      contentPromise,
       supabase.from("hub_access_codes").select("id,duration_seconds,device_limit,redeem_by,revoked_at,created_at").order("created_at", { ascending: false }).limit(100),
       supabase.from("hub_device_access").select("id,access_code_id,device_id,device_label,activated_at,expires_at,last_seen_at,revoked_at").order("last_seen_at", { ascending: false }).limit(200),
       supabase.from("hub_app_settings").select("require_access_code").eq("id", "global").single(),
@@ -420,16 +438,27 @@ export default function HubAdmin({ userId }: { userId: string }) {
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error("Ingia tena kwenye Admin Panel.");
-      for (let offset = 0; offset < missingIds.length; offset += 6) {
-        const batch = missingIds.slice(offset, offset + 6);
-        const response = await fetch("/api/covers", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + sessionData.session.access_token,
-          },
-          body: JSON.stringify({ contentIds: batch }),
-        });
+      for (let offset = 0; offset < missingIds.length; offset += 12) {
+        const batch = missingIds.slice(offset, offset + 12);
+        let response: Response | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            response = await fetch("/api/covers", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer " + sessionData.session.access_token,
+              },
+              body: JSON.stringify({ contentIds: batch }),
+              signal: AbortSignal.timeout(55000),
+            });
+            break;
+          } catch (requestError) {
+            if (attempt === 2) throw requestError;
+            await new Promise(resolve => window.setTimeout(resolve, 1200 * (attempt + 1)));
+          }
+        }
+        if (!response) throw new Error("Cover service haijajibu baada ya majaribio matatu.");
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Cover repair haikufanikiwa.");
         updated += Number(result.updated) || 0;
