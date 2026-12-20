@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
+import { lookup } from "node:dns/promises";
 import ssh2 from "ssh2";
 import { createClient } from "@supabase/supabase-js";
 
@@ -72,7 +73,53 @@ function safeServer(server) {
   };
 }
 
-function sshConnect(server, password) {
+function isPublicAddress(address) {
+  const family = isIP(address);
+  const ip = String(address || "").toLowerCase();
+
+  if (family === 4) {
+    const parts = ip.split(".").map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 192 && b === 0) return false;
+    if (a === 192 && b === 2) return false;
+    if (a === 198 && (b === 18 || b === 19 || b === 51)) return false;
+    if (a === 203 && b === 0 && parts[2] === 113) return false;
+    return true;
+  }
+
+  if (family === 6) {
+    if (ip === "::" || ip === "::1" || ip.startsWith("fe8") || ip.startsWith("fe9") ||
+        ip.startsWith("fea") || ip.startsWith("feb") || ip.startsWith("fc") ||
+        ip.startsWith("fd") || ip.startsWith("ff")) return false;
+    if (ip.startsWith("::ffff:")) {
+      const mapped = ip.slice(7);
+      return isIP(mapped) === 4 && isPublicAddress(mapped);
+    }
+    return true;
+  }
+  return false;
+}
+
+async function resolvePublicHost(host) {
+  const input = String(host || "").trim();
+  if (isIP(input)) {
+    if (!isPublicAddress(input)) throw new Error("SSH Manager inaruhusu VPS IP za public pekee.");
+    return input;
+  }
+  const addresses = await lookup(input, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((entry) => !isPublicAddress(entry.address))) {
+    throw new Error("Hostname lazima ielekee kwenye public IP pekee. Local/private IP zimezuiwa.");
+  }
+  return addresses[0].address;
+}
+
+async function sshConnect(server, password) {
+  const resolvedHost = await resolvePublicHost(server.host);
   return new Promise((resolve, reject) => {
     const client = new Client();
     let settled = false;
@@ -95,7 +142,7 @@ function sshConnect(server, password) {
     client.once("ready", () => finish(resolve, { client, fingerprint }));
 
     client.connect({
-      host: server.host,
+      host: resolvedHost,
       port: Number(server.ssh_port) || 22,
       username: server.ssh_username,
       password,
@@ -160,7 +207,7 @@ async function inspectServer(db, server) {
 
     const commands = await Promise.all([
       execCommand(connection, "hostname 2>/dev/null || uname -n"),
-      execCommand(connection, ". /etc/os-release 2>/dev/null; printf '%s' \"\${PRETTY_NAME:-$(uname -s)}\""),
+      execCommand(connection, "uname -s"),
       execCommand(connection, "printf '%s ' \"$(nproc 2>/dev/null || echo 1)\"; awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {printf \"%.0f %.0f\",t*1024,a*1024}' /proc/meminfo"),
       execCommand(connection, "df -P -B1 / 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $5}'"),
       execCommand(connection, "awk '{print int($1)}' /proc/uptime; awk '{print $1, $2, $3}' /proc/loadavg"),
