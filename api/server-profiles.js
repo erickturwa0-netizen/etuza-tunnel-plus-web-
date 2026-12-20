@@ -46,7 +46,7 @@ export default async function handler(req, res) {
   // This endpoint deliberately returns enabled profiles to VPN clients.
   const { data, error } = await client
     .from("server_profiles")
-    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
+    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,vless_server_port,vless_ws_path,vless_tls,vless_sni,vless_uuid_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
     .order("sort_order", { ascending: true });
 
@@ -68,6 +68,15 @@ export default async function handler(req, res) {
       slipstream_connection_method: profile.slipstream_connection_method || "ssh",
       slipstream_socks_username: profile.slipstream_socks_username || "",
       slipstream_socks_password: decryptSecret(profile.slipstream_socks_password_enc),
+      // The VLESS outbound is carried by the DNSTT local TCP listener; clients must dial loopback.
+      server_address: "127.0.0.1",
+      server_port: profile.vless_server_port || 10086,
+      uuid: profile.tunnel_type === "slowdns_vless" ? decryptSecret(profile.vless_uuid_enc) : "",
+      network: "ws",
+      ws_path: profile.vless_ws_path || "/vless",
+      security: profile.vless_tls ? "tls" : "none",
+      tls: Boolean(profile.vless_tls),
+      sni: profile.vless_sni || "",
       authoritative_mode: profile.authoritative_mode,
       auto_tune: profile.auto_tune,
       slipstream_keep_alive_interval: profile.slipstream_keep_alive_interval || 5000,
