@@ -21,6 +21,11 @@ type Profile = {
   ssh_username: string | null;
   slipstream_connection_method: string;
   slipstream_socks_username: string;
+  vless_server_port: number;
+  vless_ws_path: string;
+  vless_tls: boolean;
+  vless_sni: string | null;
+  vless_uuid_configured: boolean;
   authoritative_mode: boolean;
   auto_tune: boolean;
   slipstream_keep_alive_interval: number;
@@ -62,6 +67,10 @@ type ProfileForm = {
   ssh_username: string;
   slipstream_connection_method: string;
   slipstream_socks_username: string;
+  vless_server_port: string;
+  vless_ws_path: string;
+  vless_tls: boolean;
+  vless_sni: string;
   slipstream_keep_alive_interval: string;
   slipstream_idle_timeout_seconds: string;
   slipstream_congestion_control: string;
@@ -84,6 +93,10 @@ const blankForm: ProfileForm = {
   ssh_username: "",
   slipstream_connection_method: "ssh",
   slipstream_socks_username: "",
+  vless_server_port: "10086",
+  vless_ws_path: "/vless",
+  vless_tls: false,
+  vless_sni: "",
   slipstream_keep_alive_interval: "5000",
   slipstream_idle_timeout_seconds: "1800",
   slipstream_congestion_control: "bbr",
@@ -164,6 +177,8 @@ export default function App() {
   const [sshPassword, setSshPassword] = useState("");
   const [slipstreamSocksPassword, setSlipstreamSocksPassword] = useState("");
   const [clearSlipstreamSocksPassword, setClearSlipstreamSocksPassword] = useState(false);
+  const [vlessUuid, setVlessUuid] = useState("");
+  const [clearVlessUuid, setClearVlessUuid] = useState(false);
   const activeSessions = useMemo(
     () => sessions.filter(isSessionOnline),
     [sessions]
@@ -176,7 +191,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,vless_server_port,vless_ws_path,vless_tls,vless_sni,vless_uuid_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -188,7 +203,10 @@ export default function App() {
     } else {
       setErrorText("");
     }
-    setProfiles((profileResult.data || []) as Profile[]);
+    setProfiles((profileResult.data || []).map((profile: Record<string, unknown>) => {
+      const { vless_uuid_enc: encryptedUuid, ...safeProfile } = profile;
+      return { ...safeProfile, vless_uuid_configured: Boolean(encryptedUuid) };
+    }) as Profile[]);
     setUsage((usageResult.data || []) as UsageRow[]);
     setSessions((sessionResult.data || []) as VpnSession[]);
     if (accessSettingsResult.data) setAccessSettings(accessSettingsResult.data as AccessSettings);
@@ -275,6 +293,8 @@ export default function App() {
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setFormOpen(true);
   }
   function openEditProfile(profile: Profile) {
@@ -292,6 +312,10 @@ export default function App() {
       ssh_username: profile.ssh_username || "",
       slipstream_connection_method: profile.slipstream_connection_method || "ssh",
       slipstream_socks_username: profile.slipstream_socks_username || "",
+      vless_server_port: String(profile.vless_server_port || 10086),
+      vless_ws_path: profile.vless_ws_path || "/vless",
+      vless_tls: Boolean(profile.vless_tls),
+      vless_sni: profile.vless_sni || "",
       slipstream_keep_alive_interval: String(profile.slipstream_keep_alive_interval || 5000),
       slipstream_idle_timeout_seconds: String(profile.slipstream_idle_timeout_seconds ?? 1800),
       slipstream_congestion_control: profile.slipstream_congestion_control || "bbr",
@@ -304,19 +328,39 @@ export default function App() {
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setFormOpen(true);
   }
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
-    if (!form.name.trim() || !form.host.trim()) {
-      setErrorText("Jaza jina la profile na server host.");
+    const isSlowDnsVless = form.tunnel_type === "slowdns_vless";
+    if (!form.name.trim() || (!isSlowDnsVless && !form.host.trim()) ||
+        (isSlowDnsVless && (!form.domain.trim() || !form.public_key.trim()))) {
+      setErrorText(isSlowDnsVless
+        ? "Jaza jina, Slow DNS domain na DNSTT public key."
+        : "Jaza jina la profile na server host.");
       return;
     }
     const serverPort = Number(form.port);
+    const vlessServerPort = Number(form.vless_server_port);
+    if (isSlowDnsVless && (
+      !Number.isInteger(vlessServerPort) || vlessServerPort < 1024 || vlessServerPort > 65535 ||
+      !form.vless_ws_path.trim().startsWith("/") ||
+      (!editing?.vless_uuid_configured && !vlessUuid.trim()) ||
+      (vlessUuid.trim() && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(vlessUuid.trim()))
+    )) {
+      setErrorText("Weka UUID sahihi, VLESS local port 1024–65535 na WebSocket path inayoanza na /.");
+      return;
+    }
+    const normalizedUuid = vlessUuid.trim();
+    const domain = isSlowDnsVless ? form.domain.trim() : form.domain.trim();
+    const effectiveHost = isSlowDnsVless ? form.domain.trim() : form.host.trim();
+    
     const sshPort = Number(form.ssh_port);
     const useSlipstreamSocks = form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks";
-    if (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 || (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535))) {
+    if (!isSlowDnsVless && (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 || (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535)))) {
       setErrorText("Port lazima iwe namba kati ya 1 na 65535.");
       return;
     }
@@ -339,14 +383,18 @@ export default function App() {
     const payload = {
       name: form.name.trim(),
       tunnel_type: form.tunnel_type,
-      host: form.host.trim(),
-      port: serverPort,
-      ssh_port: useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
-      domain: form.domain.trim() || null,
+      host: effectiveHost,
+      port: isSlowDnsVless ? 5300 : serverPort,
+      ssh_port: isSlowDnsVless || useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
+      domain: domain || null,
       public_key: form.public_key.trim() || null,
       dns_transport: "udp",
       dns_resolver: form.dns_resolver.trim(),
-      ssh_username: useSlipstreamSocks ? null : form.ssh_username.trim() || null,
+      ssh_username: isSlowDnsVless || useSlipstreamSocks ? null : form.ssh_username.trim() || null,
+      vless_server_port: isSlowDnsVless ? vlessServerPort : 10086,
+      vless_ws_path: isSlowDnsVless ? form.vless_ws_path.trim() : "/vless",
+      vless_tls: isSlowDnsVless && form.vless_tls,
+      vless_sni: isSlowDnsVless && form.vless_tls ? form.vless_sni.trim() || null : null,
       slipstream_connection_method: form.tunnel_type === "slipstream_ssh" ? form.slipstream_connection_method : "ssh",
       slipstream_socks_username: useSlipstreamSocks && !clearSlipstreamSocksPassword ? form.slipstream_socks_username.trim() || null : null,
       authoritative_mode: form.authoritative_mode,
@@ -370,7 +418,7 @@ export default function App() {
       return;
     }
     const profileId = editing?.id || result.data?.id;
-    if (!useSlipstreamSocks && sshPassword.trim() && profileId) {
+    if (!isSlowDnsVless && !useSlipstreamSocks && sshPassword.trim() && profileId) {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
         setBusy(false);
@@ -427,11 +475,44 @@ export default function App() {
         return;
       }
     }
+    if (isSlowDnsVless && profileId && (normalizedUuid || clearVlessUuid)) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session) {
+        setBusy(false);
+        setErrorText("Session imeisha. Ingia tena kabla ya kuhifadhi VLESS UUID.");
+        return;
+      }
+      try {
+        const response = await fetch("/api/ssh-secret", {
+          method: clearVlessUuid ? "DELETE" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + sessionData.session.access_token,
+          },
+          body: JSON.stringify(clearVlessUuid
+            ? { profileId, secretType: "vless_uuid" }
+            : { profileId, password: normalizedUuid, secretType: "vless_uuid" }),
+        });
+        const responseBody = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setBusy(false);
+          setErrorText("Profile imehifadhiwa, lakini VLESS UUID haikuhifadhiwa: " + (responseBody.error || "Server error"));
+          return;
+        }
+      } catch {
+        setBusy(false);
+        setErrorText("Profile imehifadhiwa, lakini server haikupatikana kuhifadhi VLESS UUID. Jaribu tena.");
+        return;
+      }
+    }
+
     setBusy(false);
     setFormOpen(false);
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setNotice("Profile imesasishwa. Credentials zilizowekwa zimesimbwa na kuhifadhiwa salama.");
     await loadData();
   }
