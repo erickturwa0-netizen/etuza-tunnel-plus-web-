@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
-import { Client } from "ssh2";
+import ssh2 from "ssh2";
+const { Client } = ssh2;
 import { createClient } from "@supabase/supabase-js";
 
 export const config = { maxDuration: 60 };
