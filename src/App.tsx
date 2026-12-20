@@ -5,7 +5,8 @@ import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import HubAdmin from "./HubAdmin";
 import AiAdmin from "./AiAdmin";
 import Socks5ProxyAdmin from "./Socks5ProxyAdmin";
-type View = "overview" | "servers" | "sessions" | "access" | "hub" | "ai";
+import SSHManager from "./SSHManager";
+type View = "overview" | "servers" | "ssh" | "sessions" | "access" | "hub" | "ai";
 type Profile = {
   id: string;
   name: string;
@@ -119,6 +120,7 @@ function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
     grid: "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
     server: "M4 4h16v6H4z M4 14h16v6H4z M7 7h.01 M7 17h.01 M11 7h5 M11 17h5",
+    ssh: "M4 5h16v14H4z M7 9l3 3-3 3 M12 15h5",
     device: "M7 2h10v20H7z M10 18h4",
     plus: "M12 5v14 M5 12h14",
     refresh: "M20 7v5h-5 M4 17v-5h5 M5.6 9a7 7 0 0 1 11.6-2L20 12 M4 12l2.8 5a7 7 0 0 0 11.6-2",
@@ -587,6 +589,7 @@ export default function App() {
         <nav className="nav-list">
           <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}><Icon name="grid" /> Overview</button>
           <button className={view === "servers" ? "nav-item active" : "nav-item"} onClick={() => setView("servers")}><Icon name="server" /> Server profiles <span className="nav-count">{profiles.length}</span></button>
+          <button className={view === "ssh" ? "nav-item active" : "nav-item"} onClick={() => setView("ssh")}><Icon name="ssh" /> SSH Manager</button>
           <button className={view === "sessions" ? "nav-item active" : "nav-item"} onClick={() => setView("sessions")}><Icon name="device" /> Connected devices <span className="nav-count">{activeSessions.length}</span></button>
           <button className={view === "access" ? "nav-item active" : "nav-item"} onClick={() => setView("access")}><Icon name="lock" /> Access control</button>
           <button className={view === "hub" ? "nav-item active" : "nav-item"} onClick={() => setView("hub")}><Icon name="film" /> ETUZA HUB</button>
@@ -600,7 +603,7 @@ export default function App() {
       </aside>
       <main className="main-area">
         <header className="topbar">
-          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : view === "hub" ? "ETUZA HUB" : "ETUZA AI"}</div>
+          <div className="crumb"><span>ETUZA</span><b>/</b>{view === "overview" ? "Overview" : view === "servers" ? "Server profiles" : view === "ssh" ? "SSH Manager" : view === "sessions" ? "Connected devices" : view === "access" ? "Access control" : view === "hub" ? "ETUZA HUB" : "ETUZA AI"}</div>
           <div className="top-actions">
             <button className="icon-btn" onClick={() => void loadData()} title="Refresh data" disabled={loadingData}><Icon name="refresh" /></button>
             <div className="user-chip"><div className="avatar">EA</div><div><b>ETUZA ADMIN</b><span>{user.email}</span></div><i className="online-dot" /></div>
@@ -697,6 +700,7 @@ export default function App() {
               <section className="panel"><div className="panel-head"><div><h2>Device activity</h2><p>Orodha ya sessions 50 za mwisho</p></div></div><SessionTable sessions={sessions} profiles={profiles} /></section>
             </>
           )}
+          {view === "ssh" && <SSHManager />}
           {view === "hub" && <HubAdmin userId={user.id} />}
           {view === "ai" && <AiAdmin user={user} />}
         </div>
