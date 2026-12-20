@@ -119,13 +119,13 @@ export default function SSHManager() {
     if (!supabase) throw new Error("Supabase haijaunganishwa.");
     const { data, error: sessionError } = await supabase.auth.getSession();
     if (sessionError || !data.session) throw new Error("Session ya admin imeisha. Ingia tena.");
-    const response = await fetch("/api/ssh-manager" + (method === "GET" ? "?action=list" : ""), {
+    const response = await fetch("/api/ssh-secret" + (method === "GET" ? "?scope=manager&action=list" : ""), {
       method,
       headers: {
         Authorization: "Bearer " + data.session.access_token,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? JSON.stringify({ scope: "manager", ...body }) : undefined,
       signal: AbortSignal.timeout(method === "GET" ? 15000 : 55000),
     });
     const result = await response.json().catch(() => ({}));
