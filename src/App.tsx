@@ -21,6 +21,11 @@ type Profile = {
   ssh_username: string | null;
   slipstream_connection_method: string;
   slipstream_socks_username: string;
+  vless_server_port: number;
+  vless_ws_path: string;
+  vless_tls: boolean;
+  vless_sni: string | null;
+  vless_uuid_configured: boolean;
   authoritative_mode: boolean;
   auto_tune: boolean;
   slipstream_keep_alive_interval: number;
@@ -62,6 +67,10 @@ type ProfileForm = {
   ssh_username: string;
   slipstream_connection_method: string;
   slipstream_socks_username: string;
+  vless_server_port: string;
+  vless_ws_path: string;
+  vless_tls: boolean;
+  vless_sni: string;
   slipstream_keep_alive_interval: string;
   slipstream_idle_timeout_seconds: string;
   slipstream_congestion_control: string;
@@ -84,6 +93,10 @@ const blankForm: ProfileForm = {
   ssh_username: "",
   slipstream_connection_method: "ssh",
   slipstream_socks_username: "",
+  vless_server_port: "10086",
+  vless_ws_path: "/vless",
+  vless_tls: false,
+  vless_sni: "",
   slipstream_keep_alive_interval: "5000",
   slipstream_idle_timeout_seconds: "1800",
   slipstream_congestion_control: "bbr",
@@ -164,6 +177,8 @@ export default function App() {
   const [sshPassword, setSshPassword] = useState("");
   const [slipstreamSocksPassword, setSlipstreamSocksPassword] = useState("");
   const [clearSlipstreamSocksPassword, setClearSlipstreamSocksPassword] = useState(false);
+  const [vlessUuid, setVlessUuid] = useState("");
+  const [clearVlessUuid, setClearVlessUuid] = useState(false);
   const activeSessions = useMemo(
     () => sessions.filter(isSessionOnline),
     [sessions]
@@ -176,7 +191,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,vless_server_port,vless_ws_path,vless_tls,vless_sni,vless_uuid_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -188,7 +203,10 @@ export default function App() {
     } else {
       setErrorText("");
     }
-    setProfiles((profileResult.data || []) as Profile[]);
+    setProfiles((profileResult.data || []).map((profile: Record<string, unknown>) => {
+      const { vless_uuid_enc: encryptedUuid, ...safeProfile } = profile;
+      return { ...safeProfile, vless_uuid_configured: Boolean(encryptedUuid) };
+    }) as Profile[]);
     setUsage((usageResult.data || []) as UsageRow[]);
     setSessions((sessionResult.data || []) as VpnSession[]);
     if (accessSettingsResult.data) setAccessSettings(accessSettingsResult.data as AccessSettings);
@@ -275,6 +293,8 @@ export default function App() {
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setFormOpen(true);
   }
   function openEditProfile(profile: Profile) {
@@ -292,6 +312,10 @@ export default function App() {
       ssh_username: profile.ssh_username || "",
       slipstream_connection_method: profile.slipstream_connection_method || "ssh",
       slipstream_socks_username: profile.slipstream_socks_username || "",
+      vless_server_port: String(profile.vless_server_port || 10086),
+      vless_ws_path: profile.vless_ws_path || "/vless",
+      vless_tls: Boolean(profile.vless_tls),
+      vless_sni: profile.vless_sni || "",
       slipstream_keep_alive_interval: String(profile.slipstream_keep_alive_interval || 5000),
       slipstream_idle_timeout_seconds: String(profile.slipstream_idle_timeout_seconds ?? 1800),
       slipstream_congestion_control: profile.slipstream_congestion_control || "bbr",
@@ -304,19 +328,39 @@ export default function App() {
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setFormOpen(true);
   }
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
-    if (!form.name.trim() || !form.host.trim()) {
-      setErrorText("Jaza jina la profile na server host.");
+    const isSlowDnsVless = form.tunnel_type === "slowdns_vless";
+    if (!form.name.trim() || (!isSlowDnsVless && !form.host.trim()) ||
+        (isSlowDnsVless && (!form.domain.trim() || !form.public_key.trim()))) {
+      setErrorText(isSlowDnsVless
+        ? "Jaza jina, Slow DNS domain na DNSTT public key."
+        : "Jaza jina la profile na server host.");
       return;
     }
     const serverPort = Number(form.port);
+    const vlessServerPort = Number(form.vless_server_port);
+    if (isSlowDnsVless && (
+      !Number.isInteger(vlessServerPort) || vlessServerPort < 1024 || vlessServerPort > 65535 ||
+      !form.vless_ws_path.trim().startsWith("/") ||
+      (!editing?.vless_uuid_configured && !vlessUuid.trim()) ||
+      (vlessUuid.trim() && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(vlessUuid.trim()))
+    )) {
+      setErrorText("Weka UUID sahihi, VLESS local port 1024–65535 na WebSocket path inayoanza na /.");
+      return;
+    }
+    const normalizedUuid = vlessUuid.trim();
+    const domain = isSlowDnsVless ? form.domain.trim() : form.domain.trim();
+    const effectiveHost = isSlowDnsVless ? form.domain.trim() : form.host.trim();
+    
     const sshPort = Number(form.ssh_port);
     const useSlipstreamSocks = form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks";
-    if (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 || (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535))) {
+    if (!isSlowDnsVless && (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 || (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535)))) {
       setErrorText("Port lazima iwe namba kati ya 1 na 65535.");
       return;
     }
@@ -339,14 +383,18 @@ export default function App() {
     const payload = {
       name: form.name.trim(),
       tunnel_type: form.tunnel_type,
-      host: form.host.trim(),
-      port: serverPort,
-      ssh_port: useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
-      domain: form.domain.trim() || null,
+      host: effectiveHost,
+      port: isSlowDnsVless ? 5300 : serverPort,
+      ssh_port: isSlowDnsVless || useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
+      domain: domain || null,
       public_key: form.public_key.trim() || null,
       dns_transport: "udp",
       dns_resolver: form.dns_resolver.trim(),
-      ssh_username: useSlipstreamSocks ? null : form.ssh_username.trim() || null,
+      ssh_username: isSlowDnsVless || useSlipstreamSocks ? null : form.ssh_username.trim() || null,
+      vless_server_port: isSlowDnsVless ? vlessServerPort : 10086,
+      vless_ws_path: isSlowDnsVless ? form.vless_ws_path.trim() : "/vless",
+      vless_tls: isSlowDnsVless && form.vless_tls,
+      vless_sni: isSlowDnsVless && form.vless_tls ? form.vless_sni.trim() || null : null,
       slipstream_connection_method: form.tunnel_type === "slipstream_ssh" ? form.slipstream_connection_method : "ssh",
       slipstream_socks_username: useSlipstreamSocks && !clearSlipstreamSocksPassword ? form.slipstream_socks_username.trim() || null : null,
       authoritative_mode: form.authoritative_mode,
@@ -370,7 +418,7 @@ export default function App() {
       return;
     }
     const profileId = editing?.id || result.data?.id;
-    if (!useSlipstreamSocks && sshPassword.trim() && profileId) {
+    if (!isSlowDnsVless && !useSlipstreamSocks && sshPassword.trim() && profileId) {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
         setBusy(false);
@@ -427,11 +475,44 @@ export default function App() {
         return;
       }
     }
+    if (isSlowDnsVless && profileId && (normalizedUuid || clearVlessUuid)) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session) {
+        setBusy(false);
+        setErrorText("Session imeisha. Ingia tena kabla ya kuhifadhi VLESS UUID.");
+        return;
+      }
+      try {
+        const response = await fetch("/api/ssh-secret", {
+          method: clearVlessUuid ? "DELETE" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + sessionData.session.access_token,
+          },
+          body: JSON.stringify(clearVlessUuid
+            ? { profileId, secretType: "vless_uuid" }
+            : { profileId, password: normalizedUuid, secretType: "vless_uuid" }),
+        });
+        const responseBody = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setBusy(false);
+          setErrorText("Profile imehifadhiwa, lakini VLESS UUID haikuhifadhiwa: " + (responseBody.error || "Server error"));
+          return;
+        }
+      } catch {
+        setBusy(false);
+        setErrorText("Profile imehifadhiwa, lakini server haikupatikana kuhifadhi VLESS UUID. Jaribu tena.");
+        return;
+      }
+    }
+
     setBusy(false);
     setFormOpen(false);
     setSshPassword("");
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
+    setVlessUuid("");
+    setClearVlessUuid(false);
     setNotice("Profile imesasishwa. Credentials zilizowekwa zimesimbwa na kuhifadhiwa salama.");
     await loadData();
   }
@@ -630,17 +711,17 @@ export default function App() {
                 <SessionTable sessions={sessions.slice(0, 6)} profiles={profiles} />
               </section>
               <section className="panel quick-panel">
-                <div><div className="eyebrow">QUICK ACTION</div><h2>Manage server configurations</h2><p>Ongeza au badilisha DNSTT + SSH na Slipstream + SSH profiles.</p></div>
+                <div><div className="eyebrow">QUICK ACTION</div><h2>Manage server configurations</h2><p>Ongeza au badilisha DNSTT + SSH, Slipstream + SSH, na Slow DNS + VLESS profiles.</p></div>
                 <button className="primary-btn" onClick={() => { setView("servers"); openNewProfile(); }}><Icon name="plus" /> Add server profile</button>
               </section>
             </>
           )}
           {view === "servers" && (
             <>
-              <div className="page-heading"><div><div className="eyebrow">TUNNEL CONFIGURATION</div><h1>Server profiles</h1><p>Hifadhi taarifa za DNSTT + SSH na Slipstream + SSH.</p></div><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add profile</button></div>
-              <div className="profile-summary"><div><span>All profiles</span><b>{profiles.length}</b></div><div><span>Enabled</span><b>{profiles.filter((p) => p.enabled).length}</b></div><div><span>DNSTT + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("dnstt")).length}</b></div><div><span>Slipstream + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("slipstream")).length}</b></div></div>
+              <div className="page-heading"><div><div className="eyebrow">TUNNEL CONFIGURATION</div><h1>Server profiles</h1><p>Hifadhi taarifa za DNSTT + SSH, Slipstream + SSH, na Slow DNS + VLESS.</p></div><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add profile</button></div>
+              <div className="profile-summary"><div><span>All profiles</span><b>{profiles.length}</b></div><div><span>Enabled</span><b>{profiles.filter((p) => p.enabled).length}</b></div><div><span>DNSTT + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("dnstt")).length}</b></div><div><span>Slipstream + SSH</span><b>{profiles.filter((p) => p.tunnel_type.toLowerCase().includes("slipstream")).length}</b></div><div><span>Slow DNS + VLESS</span><b>{profiles.filter((p) => p.tunnel_type === "slowdns_vless").length}</b></div></div>
               <Socks5ProxyAdmin />
-              {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH au Slipstream + SSH.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}>{profileLogoUrl(profile) ? <a href="https://hunter.io/api/logo" target="_blank" rel="noreferrer" aria-label="Logo by Hunter"><img src={profileLogoUrl(profile)!} alt="Halotel" loading="lazy" style={{ width: 38, height: 38, objectFit: "contain" }} /></a> : <Icon name="server" />}</div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></div><div className="server-gate-row"><div><b>Access Code Gate</b><small>25-second connection grace</small></div><label className="gate-toggle"><input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} /><span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b></label></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
+              {profiles.length === 0 ? <div className="empty-state"><div className="empty-icon"><Icon name="server" /></div><h3>No server profiles yet</h3><p>Ongeza profile yako ya kwanza ya DNSTT + SSH, Slipstream + SSH, au Slow DNS + VLESS.</p><button className="primary-btn" onClick={openNewProfile}><Icon name="plus" /> Add first profile</button></div> : <div className="profile-grid">{profiles.map((profile) => <article className="profile-card" key={profile.id}><div className="profile-card-top"><div className={profile.tunnel_type.toLowerCase().includes("slipstream") ? "protocol-icon purple" : "protocol-icon teal"}>{profileLogoUrl(profile) ? <a href="https://hunter.io/api/logo" target="_blank" rel="noreferrer" aria-label="Logo by Hunter"><img src={profileLogoUrl(profile)!} alt="Halotel" loading="lazy" style={{ width: 38, height: 38, objectFit: "contain" }} /></a> : <Icon name="server" />}</div><span className={profile.enabled ? "pill enabled" : "pill disabled"}>{profile.enabled ? "Enabled" : "Disabled"}</span></div><div className="profile-type">{profile.tunnel_type === "dnstt_ssh" ? "DNSTT + SSH" : profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type === "slowdns_vless" ? "Slow DNS + VLESS" : profile.tunnel_type}</div><h3>{profile.name}</h3><div className="host-line"><Icon name="globe" />{profile.host}:{profile.port}</div><div className="profile-details"><div><span>Domain</span><b>{profile.domain || "Not set"}</b></div><div><span>DNS resolver</span><b>{profile.dns_resolver}</b></div>{profile.tunnel_type === "slowdns_vless" ? <><div><span>VLESS port</span><b>{profile.vless_server_port}</b></div><div><span>WebSocket path</span><b>{profile.vless_ws_path}</b></div><div><span>Security</span><b>{profile.vless_tls ? "TLS" : "None"}</b></div></> : <><div><span>SSH username</span><b>{profile.ssh_username || "Not set"}</b></div><div><span>SSH port</span><b>{profile.ssh_port || 22}</b></div></>}</div><div className="server-gate-row"><div><b>Access Code Gate</b><small>25-second connection grace</small></div><label className="gate-toggle"><input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} /><span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b></label></div><div className="profile-card-actions"><button className="secondary-btn small" onClick={() => openEditProfile(profile)}><Icon name="edit" /> Edit</button><button className="danger-btn small" onClick={() => void deleteProfile(profile)}><Icon name="trash" /> Delete</button></div></article>)}</div>}
             </>
           )}
           {view === "access" && (
@@ -650,7 +731,7 @@ export default function App() {
                 <div className="access-gate-heading"><div><div className="eyebrow">INDEPENDENT SERVER GATES</div><h2>Server protection switches</h2><p>Kuzima au kuwasha gate ya server moja hakuathiri server nyingine. Ruhusa iliyotolewa inaendelea hadi muda wake uishe hata toggle ikibadilishwa.</p></div></div>
                 <div className="access-code-list">
                   {profiles.map((profile) => <div className="access-code-row" key={profile.id}>
-                    <div><b>{profile.name}</b><span>{profile.host}:{profile.port} · {profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : "DNSTT + SSH"}</span><small>Grace period: 25 seconds · {profile.access_code_required ? "Code required" : "Open access"}</small></div>
+                    <div><b>{profile.name}</b><span>{profile.host}:{profile.port} · {profile.tunnel_type === "slipstream_ssh" ? "Slipstream + SSH" : profile.tunnel_type === "slowdns_vless" ? "Slow DNS + VLESS" : "DNSTT + SSH"}</span><small>Grace period: 25 seconds · {profile.access_code_required ? "Code required" : "Open access"}</small></div>
                     <label className="gate-toggle" aria-label={"Access code gate for " + profile.name}>
                       <input type="checkbox" checked={Boolean(profile.access_code_required)} disabled={accessBusy || !profile.enabled} onChange={(e) => void handleServerGateChange(profile.id, e.target.checked)} />
                       <span className="gate-toggle-track"><i /></span><b>{profile.access_code_required ? "ON" : "OFF"}</b>
@@ -712,14 +793,28 @@ export default function App() {
             <form onSubmit={saveProfile}>
               <div className="form-grid">
                 <label className="wide">Profile name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: Tanzania Premium 01" required /></label>
-                <label className="wide">Tunnel type<select value={form.tunnel_type} onChange={(e) => setForm({ ...form, tunnel_type: e.target.value, authoritative_mode: e.target.value === "slipstream_ssh" ? false : true })}><option value="dnstt_ssh">DNSTT + SSH</option><option value="slipstream_ssh">Slipstream</option></select></label>
-                <label className="wide">Server / Host<input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="server.example.com or IP address" required /></label>
-                <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>
-                {!(form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks") && <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>}
-                <label className="wide">{form.tunnel_type === "slipstream_ssh" ? "Slipstream tunnel domain" : "DNSTT tunnel domain"}<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" /></label>
-                {form.tunnel_type === "dnstt_ssh" && <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" /></label>}
-                <label>DNS transport<select value="udp" disabled><option value="udp">{form.tunnel_type === "slipstream_ssh" ? "QUIC over DNS / UDP" : "UDP (supported)"}</option></select></label>
-                <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder="8.8.8.8:53" /></label>
+                <label className="wide">Tunnel type<select value={form.tunnel_type} onChange={(e) => setForm({
+                  ...form,
+                  tunnel_type: e.target.value,
+                  dns_resolver: e.target.value === "slowdns_vless" ? "auto" : form.dns_resolver,
+                  authoritative_mode: e.target.value === "slipstream_ssh" ? false : true,
+                })}><option value="dnstt_ssh">DNSTT + SSH</option><option value="slipstream_ssh">Slipstream + SSH</option><option value="slowdns_vless">Slow DNS + VLESS</option></select></label>
+                {form.tunnel_type !== "slowdns_vless" && <label className="wide">Server / Host<input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="server.example.com or IP address" required /></label>}
+                {form.tunnel_type !== "slowdns_vless" && <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>}
+                {form.tunnel_type !== "slowdns_vless" && !(form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks") && <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>}
+                <label className="wide">{form.tunnel_type === "slipstream_ssh" ? "Slipstream tunnel domain" : form.tunnel_type === "slowdns_vless" ? "Slow DNS domain (nsDomain)" : "DNSTT tunnel domain"}<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" required={form.tunnel_type === "slowdns_vless"} /></label>
+                {(form.tunnel_type === "dnstt_ssh" || form.tunnel_type === "slowdns_vless") && <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" required={form.tunnel_type === "slowdns_vless"} /></label>}
+                <label>DNS transport<select value="udp" disabled><option value="udp">{form.tunnel_type === "slipstream_ssh" ? "QUIC over DNS / UDP" : form.tunnel_type === "slowdns_vless" ? "Slow DNS over DNS / UDP" : "UDP (supported)"}</option></select></label>
+                <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder={form.tunnel_type === "slowdns_vless" ? "auto or 8.8.8.8:53" : "8.8.8.8:53"} required={form.tunnel_type === "slowdns_vless"} /></label>
+                {form.tunnel_type === "slowdns_vless" && <>
+                  <label>VLESS local server port<input type="number" min="1024" max="65535" value={form.vless_server_port} onChange={(e) => setForm({ ...form, vless_server_port: e.target.value })} required /></label>
+                  <label className="wide">VLESS UUID<input type="password" autoComplete="new-password" value={vlessUuid} onChange={(e) => { setVlessUuid(e.target.value); setClearVlessUuid(false); }} placeholder={editing?.vless_uuid_configured ? "Blank = keep saved UUID" : "Paste VLESS UUID"} required={!editing?.vless_uuid_configured} /></label>
+                  {editing?.vless_uuid_configured && <label className="toggle-row wide"><span><b>Clear saved VLESS UUID</b><small>Remove the encrypted UUID. This profile will stop connecting until a new UUID is saved.</small></span><input type="checkbox" checked={clearVlessUuid} onChange={(e) => setClearVlessUuid(e.target.checked)} /></label>}
+                  <label>WebSocket path<input value={form.vless_ws_path} onChange={(e) => setForm({ ...form, vless_ws_path: e.target.value })} placeholder="/vless" required /></label>
+                  <label className="toggle-row"><span><b>VLESS TLS</b><small>Enable TLS only when the DNSTT endpoint expects TLS.</small></span><input type="checkbox" checked={form.vless_tls} onChange={(e) => setForm({ ...form, vless_tls: e.target.checked })} /></label>
+                  {form.vless_tls && <label className="wide">TLS SNI<input value={form.vless_sni} onChange={(e) => setForm({ ...form, vless_sni: e.target.value })} placeholder="sni.example.com (optional)" /></label>}
+                  <small className="wide">The app connects to the VLESS listener through the DNSTT local TCP port. Keep the VLESS address at 127.0.0.1; the server port above must match the exposed VLESS listener.</small>
+                </>}
                 {form.tunnel_type === "slipstream_ssh" && <>
                   <label className="wide">Connection Method<select value={form.slipstream_connection_method} onChange={(e) => setForm({ ...form, slipstream_connection_method: e.target.value })}><option value="ssh">SSH over Slipstream</option><option value="socks">SOCKS5 over Slipstream</option></select></label>
                   <label>Keep-Alive Interval (ms)<input type="number" min="1" max="65535" value={form.slipstream_keep_alive_interval} onChange={(e) => setForm({ ...form, slipstream_keep_alive_interval: e.target.value })} /></label>
@@ -727,7 +822,7 @@ export default function App() {
                   <small className="wide">0 requests no QUIC idle timeout. The Slipstream endpoint must support this setting for it to take effect.</small>
                   <label>Congestion Control<select value={form.slipstream_congestion_control} onChange={(e) => setForm({ ...form, slipstream_congestion_control: e.target.value })}><option value="bbr">BBR</option><option value="dcubic">DCUBIC</option></select></label>
                 </>}
-                {(form.tunnel_type === "dnstt_ssh" || form.slipstream_connection_method === "ssh") && <>
+                {form.tunnel_type !== "slowdns_vless" && (form.tunnel_type === "dnstt_ssh" || form.slipstream_connection_method === "ssh") && <>
                   <label>SSH username<input value={form.ssh_username} onChange={(e) => setForm({ ...form, ssh_username: e.target.value })} placeholder="username" /></label>
                   <label>SSH password<input type="password" autoComplete="new-password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={editing ? "Blank = keep saved password" : "Enter SSH password"} /></label>
                 </>}
@@ -738,7 +833,7 @@ export default function App() {
                   <small className="wide">The SOCKS5 server must be reachable through the raw Slipstream QUIC stream. Credentials are encrypted before they enter the database.</small>
                 </>}
               </div>
-                            <div className="security-note"><Icon name="lock" /><span><b>Encrypted credential storage.</b> Password za SSH na SOCKS5 zinasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Ukihariri profile, acha sehemu ya password wazi ili kubakiza password iliyopo.</span></div>
+                            <div className="security-note"><Icon name="lock" /><span><b>Encrypted credential storage.</b> Password za SSH, SOCKS5 na VLESS UUID zinasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Ukihariri profile, acha sehemu ya password wazi ili kubakiza password iliyopo.</span></div>
               <div className="toggle-grid">
                 <label className="toggle-row"><span><b>{form.tunnel_type === "slipstream_ssh" ? "Authoritative Mode" : "Authoritative mode"}</b><small>{form.tunnel_type === "slipstream_ssh" ? "Use authoritative DNS resolution (--authoritative)" : "Enable authoritative DNS mode"}</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
                 {form.tunnel_type === "slipstream_ssh" && <label className="toggle-row"><span><b>GSO (Generic Segmentation Offload)</b><small>Experimental: current bundled Slipstream engine does not implement GSO yet.</small></span><input type="checkbox" checked={form.slipstream_gso} onChange={(e) => setForm({ ...form, slipstream_gso: e.target.checked })} /></label>}

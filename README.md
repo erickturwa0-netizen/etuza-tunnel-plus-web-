@@ -1,6 +1,6 @@
 # ETUZA TUNNEL PLUS — Web Admin
 
-Admin dashboard for managing DNSTT + SSH and Slipstream + SSH server profiles, viewing VPN sessions, and monitoring recorded traffic usage.
+Admin dashboard for managing DNSTT + SSH, Slipstream + SSH, and Slow DNS + VLESS server profiles, viewing VPN sessions, and monitoring recorded traffic usage.
 
 ## Stack
 - Vite + React + TypeScript
@@ -30,8 +30,9 @@ The server_profiles table also needs an integer ssh_port column (default 22). It
 ## Security notes
 - Admin access is checked from Supabase auth app_metadata.role = admin. Database RLS remains the final authorization layer.
 - Never put a Supabase service-role/secret key in a VITE_ variable.
-- SSH passwords are encrypted in the Vercel server API using AES-256-GCM before being stored in `server_profiles.ssh_password_enc`. The encryption key is the server-only `SSH_SECRET_ENCRYPTION_KEY`; never prefix it with `VITE_` and never expose it to browsers. Admins may save or rotate a password; leaving the field blank while editing keeps the current password. Authenticated users can retrieve the decrypted password only for enabled profiles through `/api/ssh-secret`.
-- Profile records contain non-secret server settings and the SSH username/port only.
+- SSH passwords, Slipstream SOCKS5 passwords, and VLESS UUIDs are encrypted in the Vercel server API using AES-256-GCM before being stored in `server_profiles`. The encryption key is the server-only `SSH_SECRET_ENCRYPTION_KEY`; never prefix it with `VITE_` and never expose it to browsers. Admins may save or rotate secrets; leaving a field blank while editing keeps the current value.
+- VLESS UUIDs are stored only in `server_profiles.vless_uuid_enc`. The server-profiles API decrypts them only for enabled profiles and returns them to authenticated VPN clients over HTTPS. The API pins the VLESS address to `127.0.0.1`, uses WebSocket transport, and sends the saved local listener port, path, TLS and optional SNI.
+- Profile records contain non-secret server settings and usernames/ports only; password and UUID secrets remain encrypted at rest.
 
 
 ## VPN app API
@@ -46,7 +47,7 @@ Send the signed-in Supabase access token as:
 
 The response contains the enabled profile fields and the SSH password decrypted only on the server for delivery over HTTPS to the authenticated client. The endpoint is not public; Supabase Auth and row-level security apply. Responses are marked `Cache-Control: no-store`.
 
-For a single saved SSH credential, the authenticated `GET /api/ssh-secret?profileId=<uuid>` endpoint is also available. Admins can save/clear a password using POST/DELETE on that endpoint with a JSON body containing `profileId`; POST also requires `password`.
+For a single saved secret, the authenticated `GET /api/ssh-secret?profileId=<uuid>` endpoint is also available to admins. Admins can save/clear SSH, Slipstream SOCKS5, or VLESS UUID secrets using POST/DELETE on that endpoint with a JSON body containing `profileId` and `secretType` (`ssh`, `slipstream_socks`, or `vless_uuid`); POST also requires `password`.
 
 
 ## Device-bound Access Code Gate
