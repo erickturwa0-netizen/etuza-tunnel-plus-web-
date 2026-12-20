@@ -126,7 +126,7 @@ export default function SSHManager() {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(method === "GET" ? 15000 : 60000),
+      signal: AbortSignal.timeout(method === "GET" ? 15000 : 55000),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "SSH Manager service haipatikani.");
