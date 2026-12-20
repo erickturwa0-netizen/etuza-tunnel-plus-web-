@@ -594,3 +594,31 @@ button, .primary-btn, .secondary-btn, .danger-btn {
 .proxy-paste-area { width:100%; min-height:190px; resize:vertical; box-sizing:border-box; border:1px solid #30445e; border-radius:11px; background:#091626; color:#dce8f5; padding:13px; font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; outline:none; }
 .proxy-paste-area:focus { border-color:#38bdf8; box-shadow:0 0 0 2px rgba(56,189,248,.12); }
 .proxy-paste-area::placeholder { color:#647b95; }
+
+
+/* Keep every admin destination visible in the mobile bottom navigation.
+   The sidebar has seven items now, including SSH Manager and ETUZA AI. */
+@media screen and (max-width: 760px) {
+  .nav-list {
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: 0 !important;
+    overflow: visible !important;
+    align-items: stretch !important;
+  }
+  .nav-item {
+    min-width: 0 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    line-height: 1.05 !important;
+    font-size: clamp(6px, 1.8vw, 8px) !important;
+    padding: 5px 0 !important;
+    gap: 3px !important;
+    text-align: center !important;
+  }
+  .nav-item .icon {
+    flex: 0 0 16px !important;
+    width: 16px !important;
+    height: 16px !important;
+  }
+}
