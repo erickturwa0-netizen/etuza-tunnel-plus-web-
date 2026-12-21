@@ -423,7 +423,7 @@ async function resolveAccountPeer(sock, db, ownerId, args) {
   return { jid: found.jid, isGroup: false };
 }
 
-async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
+async function handleAccountAction(sock, db, ownerId, message, emergencyStop, liveChats, liveContacts) {
   const action = String(message.action || "");
   const readOnly = new Set(["get_profile", "list_groups"]);
   const permitted = new Set([
@@ -445,6 +445,55 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
     return { ok: false, code: "EMERGENCY_STOP", error: "Emergency Stop imewashwa; account changes na ujumbe vimezuiwa." };
   }
 
+  if (action === "list_chats") {
+    const groups = await sock.groupFetchAllParticipating();
+    const groupItems = Object.values(groups || {}).map((group) => ({
+      peer: String(group.id || ""),
+      title: String(group.subject || "WhatsApp group").slice(0, 120),
+      isGroup: true,
+      participantsCount: Array.isArray(group.participants) ? group.participants.length : 0,
+    }));
+    const liveItems = [...liveChats.values()].map((chat) => ({
+      peer: chat.peer,
+      title: String(chat.title || chat.peer).slice(0, 120),
+      isGroup: chat.isGroup === true,
+      lastMessageAt: chat.lastMessageAt || null,
+    }));
+    const combined = new Map();
+    for (const chat of [...groupItems, ...liveItems]) {
+      if (chat.peer) combined.set(chat.peer, { ...(combined.get(chat.peer) || {}), ...chat });
+    }
+    return {
+      ok: true,
+      chats: [...combined.values()].slice(0, 100),
+      coverage: "Live and currently-known chats only; this client does not sync full historical WhatsApp inbox.",
+    };
+  }
+  if (action === "read_chat") {
+    const resolved = await resolveAccountPeer(sock, db, ownerId, message);
+    if (!resolved.jid) return { ok: false, ...resolved };
+    const chat = liveChats.get(resolved.jid);
+    return {
+      ok: true,
+      peer: resolved.jid,
+      title: chat?.title || resolved.group?.subject || resolved.jid,
+      messages: (chat?.messages || []).slice(-30),
+      coverage: chat
+        ? "Recent messages received while this ETUZA live session was connected."
+        : "No messages have been observed in this live session yet. Historical sync is not enabled.",
+    };
+  }
+  if (action === "get_contacts") {
+    const query = typeof message.query === "string" ? message.query.trim().toLowerCase() : "";
+    const contacts = [...liveContacts.values()]
+      .filter((item) => !query || String(item.name || "").toLowerCase().includes(query))
+      .slice(0, 100);
+    return {
+      ok: true,
+      contacts,
+      coverage: "Contacts observed from live WhatsApp events only; full address-book sync is not enabled.",
+    };
+  }
   if (action === "get_profile") {
     return {
       ok: true,
@@ -522,6 +571,22 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
     const resolved = await resolveAccountPeer(sock, db, ownerId, message);
     if (!resolved.jid) return { ok: false, ...resolved };
     await sock.sendMessage(resolved.jid, { text });
+    const cached = liveChats.get(resolved.jid) || {
+      peer: resolved.jid,
+      title: resolved.group ? String(resolved.group.subject || resolved.jid) : maskJid(resolved.jid),
+      isGroup: resolved.isGroup,
+      messages: [],
+    };
+    cached.messages.push({
+      id: null,
+      text: text.slice(0, 1800),
+      sender: "you",
+      fromMe: true,
+      timestamp: Date.now(),
+    });
+    if (cached.messages.length > 30) cached.messages.splice(0, cached.messages.length - 30);
+    cached.lastMessageAt = Date.now();
+    liveChats.set(resolved.jid, cached);
     return {
       ok: true,
       sent: true,
@@ -546,6 +611,8 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
   const leaseToken = randomBytes(16).toString("hex");
   let db;
   let sock;
+  const liveChats = new Map();
+  const liveContacts = new Map();
   let heartbeat;
   let closing = false;
   let deviceStatus = "pairing";
@@ -694,25 +761,77 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
       }
     });
 
+    sock.ev.on("chats.upsert", (chats) => {
+      for (const item of (chats || []).slice(0, 100)) {
+        const peer = String(item?.id || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const old = liveChats.get(peer) || { peer, messages: [] };
+        liveChats.set(peer, {
+          ...old,
+          peer,
+          title: String(item?.name || old.title || peer).slice(0, 120),
+          isGroup: peer.endsWith("@g.us"),
+          unreadCount: Number(item?.unreadCount || 0),
+        });
+      }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
+    });
+
+    sock.ev.on("chats.update", (chats) => {
+      for (const item of (chats || []).slice(0, 100)) {
+        const peer = String(item?.id || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const old = liveChats.get(peer) || { peer, messages: [] };
+        liveChats.set(peer, {
+          ...old,
+          ...item,
+          peer,
+          title: String(item?.name || old.title || peer).slice(0, 120),
+          isGroup: peer.endsWith("@g.us"),
+        });
+      }
+    });
+
     sock.ev.on("messages.upsert", (payload) => {
-      const incoming = (payload?.messages || []).filter((item) => item?.key?.fromMe !== true);
-      for (const item of incoming.slice(-10)) {
+      const records = (payload?.messages || []).slice(-3);
+      for (const item of records) {
         const peer = String(item?.key?.remoteJid || "");
         const text = messageText(item);
-        if (!peer || !text) continue;
+        if (!peer || peer === "status@broadcast" || !text) continue;
+        const fromMe = item?.key?.fromMe === true;
+        const timestamp = Number(item?.messageTimestamp || 0) * 1000 || Date.now();
+        const cached = liveChats.get(peer) || {
+          peer,
+          title: String(item?.pushName || peer).slice(0, 120),
+          isGroup: peer.endsWith("@g.us"),
+          messages: [],
+        };
+        const messageItem = {
+          id: String(item?.key?.id || ""),
+          text: text.slice(0, 1800),
+          sender: fromMe ? "you" : maskJid(item?.key?.participant || peer),
+          pushName: String(item?.pushName || "").slice(0, 80),
+          fromMe,
+          timestamp,
+        };
+        cached.messages = [...(cached.messages || []), messageItem].slice(-30);
+        cached.lastMessageAt = timestamp;
+        liveChats.delete(peer);
+        liveChats.set(peer, cached);
         safeSend(ws, {
           type: "message.event",
           platform: "whatsapp",
-          direction: "incoming",
+          direction: fromMe ? "outgoing" : "incoming",
           peer,
           isGroup: peer.endsWith("@g.us"),
-          messageId: String(item?.key?.id || ""),
-          sender: maskJid(item?.key?.participant || peer),
-          pushName: String(item?.pushName || "").slice(0, 80),
-          text,
-          timestamp: Number(item?.messageTimestamp || 0),
+          messageId: messageItem.id,
+          sender: messageItem.sender,
+          pushName: messageItem.pushName,
+          text: messageItem.text,
+          timestamp,
         });
       }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
     });
 
     sock.ev.on("contacts.upsert", (contacts) => {
@@ -720,6 +839,8 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         id: String(item?.id || ""),
         name: String(item?.name || item?.notify || "").slice(0, 80),
       })).filter((item) => item.id);
+      for (const item of safeContacts) liveContacts.set(item.id, item);
+      while (liveContacts.size > 200) liveContacts.delete(liveContacts.keys().next().value);
       if (safeContacts.length) {
         safeSend(ws, { type: "contacts.event", platform: "whatsapp", contacts: safeContacts });
       }
@@ -870,7 +991,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           return;
         }
         if (message.type === "account.action") {
-          const result = await handleAccountAction(sock, db, ownerId, message, emergencyStop);
+          const result = await handleAccountAction(sock, db, ownerId, message, emergencyStop, liveChats, liveContacts);
           safeSend(ws, { type: "account.action.result", requestId, ...result });
           return;
         }
