@@ -826,6 +826,37 @@ export default async function handler(req, res) {
   const agentAction = typeof req.body?.agentAction === "string"
     ? req.body.agentAction.trim()
     : "";
+  if (agentAction === "network_profiles_list") {
+    if (auth.user.app_metadata?.role !== "admin") {
+      return send(res, 403, { error: "ETUZA AI Admin access inahitajika." });
+    }
+    const { data, error } = await authClient
+      .from("server_profiles")
+      .select("id,name,tunnel_type,host,port,ssh_port,domain,dns_resolver,enabled,sort_order")
+      .eq("enabled", true)
+      .order("sort_order", { ascending: true })
+      .limit(100);
+    if (error) {
+      console.warn("[ai-chat] network_profile_candidates_unavailable", {
+        code: error.code || "NETWORK_PROFILE_QUERY_FAILED",
+      });
+      return send(res, 403, {
+        error: "ETUZA AI haijaweza kusoma server profile candidates. Kagua ruhusa za admin kwenye Supabase.",
+        code: "NETWORK_PROFILE_QUERY_FAILED",
+      });
+    }
+    const profiles = (data || []).map((profile) => ({
+      id: String(profile.id),
+      name: String(profile.name || "ETUZA server"),
+      tunnelType: String(profile.tunnel_type || "unknown"),
+      host: String(profile.host || ""),
+      port: Number(profile.port || 0),
+      sshPort: Number(profile.ssh_port || 22),
+      domain: String(profile.domain || ""),
+      dnsResolver: String(profile.dns_resolver || ""),
+    }));
+    return send(res, 200, { success: true, profiles });
+  }
   if (agentAction === "subagents_run") return handleSubagentsRun(req, res, authClient, auth.user);
   if (agentAction === "orchestrate") {
     const result = await runAgentOrchestration(authClient, auth.user, req.body || {});
