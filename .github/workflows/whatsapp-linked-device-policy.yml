@@ -1,0 +1,24 @@
+name: WhatsApp Linked Device Policy Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/whatsapp-agent/**'
+      - '.github/workflows/whatsapp-linked-device-policy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'server/whatsapp-agent/**'
+      - '.github/workflows/whatsapp-linked-device-policy.yml'
+
+jobs:
+  policy-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test WhatsApp group authorization policy
+        run: node --test server/whatsapp-agent/test/policy.test.mjs
