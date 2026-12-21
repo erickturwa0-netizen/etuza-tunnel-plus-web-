@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
-import { runWhatsAppLinkedDeviceSession, runWhatsAppAccountAction } from "../server/whatsapp-agent/src/live-session.mjs";
+import { runWhatsAppLinkedDeviceSession } from "../server/whatsapp-agent/src/live-session.mjs";
 import { executeMessagingAction } from "../lib/messaging-command-agent.js";
 
 function reply(res, status, body) {
