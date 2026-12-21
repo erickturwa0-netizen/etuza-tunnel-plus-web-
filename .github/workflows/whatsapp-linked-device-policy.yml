@@ -8,6 +8,9 @@ on:
       - 'api/telegram-auth.js'
       - 'api/ai-chat.js'
       - 'lib/messaging-agent.js'
+      - 'lib/agent-memory.js'
+      - 'lib/agent-scheduler.js'
+      - 'api/telegram-channel-import.js'
       - 'test/messaging-agent.test.mjs'
       - 'package.json'
       - '.github/workflows/whatsapp-linked-device-policy.yml'
@@ -32,6 +35,9 @@ jobs:
           node --check api/telegram-auth.js
           node --check api/ai-chat.js
           node --check lib/messaging-agent.js
+          node --check lib/agent-memory.js
+          node --check lib/agent-scheduler.js
+          node --check api/telegram-channel-import.js
           node --check server/whatsapp-agent/src/live-session.mjs
       - name: Test account action validation and WhatsApp policy
         run: node --test test/messaging-agent.test.mjs server/whatsapp-agent/test/*.test.mjs

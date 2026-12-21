@@ -6,6 +6,9 @@
     },
     "api/ai-chat.js": {
       "maxDuration": 300
+    },
+    "api/telegram-channel-import.js": {
+      "maxDuration": 300
     }
   }
 }

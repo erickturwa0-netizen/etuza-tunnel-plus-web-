@@ -4,6 +4,7 @@ import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
 import { findCover } from "../lib/cover-sources.js";
+import { runAgentSchedulerWorker } from "../lib/agent-scheduler.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -352,7 +353,15 @@ async function runBackgroundWorker(req, res) {
       if (updateError) throw updateError;
       outcomes.push({ id: job.id, status: update.status, scanned, imported, duplicates, failed, finished, error: lastError });
     }
-    return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes });
+    let agentScheduler = { claimed: 0, outcomes: [] };
+    try {
+      agentScheduler = await runAgentSchedulerWorker(db, secret);
+    } catch (schedulerError) {
+      console.warn("[agent-worker] scheduler_dispatch_failed", {
+        code: String(schedulerError?.message || "SCHEDULE_DISPATCH_FAILED").slice(0, 100),
+      });
+    }
+    return reply(res, 200, { ok: true, claimed, batchesProcessed: processed, outcomes, agentScheduler });
   } catch (error) {
     return reply(res, 500, { error: String(error?.message || "Worker failed").slice(0, 500) });
   }
