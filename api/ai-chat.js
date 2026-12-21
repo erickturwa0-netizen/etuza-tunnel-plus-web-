@@ -8,6 +8,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { chooseAutoProvider, requestAimiChat } from "../lib/ai-provider-router.js";
 
 function send(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -1108,37 +1109,110 @@ export default async function handler(req, res) {
     }
   }
 
-  const started = Date.now();
-  let status = "error";
-  let reply = "";
-  let errorCode = null;
-  try {
-    const endpoint = new URL(settings.base_url);
-    endpoint.searchParams.set("text", promptText);
-    endpoint.searchParams.set("model", model);
-    const upstream = await fetch(endpoint.toString(), { method: "GET", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(55000) });
-    const raw = await upstream.text();
-    let data;
-    try { data = JSON.parse(raw); } catch { throw new Error("UPSTREAM_INVALID_JSON"); }
-    if (!upstream.ok || data?.success === false) throw new Error("UPSTREAM_HTTP_" + upstream.status);
-    reply = getText(data);
-    if (!reply) throw new Error("UPSTREAM_EMPTY_REPLY");
-    status = "success";
-  } catch (error) {
-    errorCode = error instanceof Error ? error.message.slice(0, 120) : "UPSTREAM_ERROR";
+  const aimiApiKey = process.env.AIMICHAT_API_KEY || "";
+  const autoMode = model === "etuza-auto";
+  const primaryModel = autoMode
+    ? (settings.default_model !== "etuza-auto"
+        ? settings.default_model
+        : settings.enabled_models.find((item) => item !== "etuza-auto") || "")
+    : model;
+  if (!primaryModel) {
+    return send(res, 503, {
+      error: "ETUZA Auto inahitaji angalau modeli moja ya primary provider kwa ajili ya fallback.",
+      code: "PRIMARY_MODEL_NOT_CONFIGURED",
+    });
   }
+
+  const preferredProvider = autoMode ? chooseAutoProvider(promptText) : "primary";
+  const providerOrder = [];
+  if (preferredProvider === "aimichat" && aimiApiKey) providerOrder.push("aimichat");
+  providerOrder.push("primary");
+  if (aimiApiKey && !providerOrder.includes("aimichat")) providerOrder.push("aimichat");
+
+  const started = Date.now();
+  const failures = [];
+  let answered = null;
+
+  for (const provider of providerOrder) {
+    try {
+      if (provider === "aimichat") {
+        answered = await requestAimiChat({ prompt: promptText, apiKey: aimiApiKey });
+      } else {
+        const endpoint = new URL(settings.base_url);
+        endpoint.searchParams.set("text", promptText);
+        endpoint.searchParams.set("model", primaryModel);
+        const upstream = await fetch(endpoint.toString(), {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(55000),
+        });
+        if (!upstream.ok) throw new Error("PRIMARY_HTTP_" + upstream.status);
+        let data;
+        try {
+          data = await upstream.json();
+        } catch {
+          throw new Error("PRIMARY_INVALID_JSON");
+        }
+        if (data?.success === false) throw new Error("PRIMARY_REJECTED");
+        const primaryReply = getText(data).trim();
+        if (!primaryReply) throw new Error("PRIMARY_EMPTY_REPLY");
+        answered = {
+          provider: settings.provider || "primary",
+          model: primaryModel,
+          reply: primaryReply,
+        };
+      }
+      break;
+    } catch (error) {
+      const rawCode = String(error?.message || "");
+      const allowedPrefix = provider === "aimichat" ? "AIMICHAT_" : "PRIMARY_";
+      const code = rawCode.startsWith(allowedPrefix)
+        ? rawCode.slice(0, 100)
+        : provider === "aimichat"
+          ? "AIMICHAT_REQUEST_FAILED"
+          : "PRIMARY_REQUEST_FAILED";
+      failures.push({ provider, code });
+      answered = null;
+    }
+  }
+
   const latency = Date.now() - started;
+  const status = answered ? "success" : "error";
+  const actualModel = answered?.model || (providerOrder[0] === "aimichat" ? "aimichat-1" : primaryModel);
+  const actualProvider = answered?.provider || (providerOrder[0] === "aimichat" ? "aimichat" : settings.provider || "primary");
+  const errorCode = failures.length
+    ? failures.map((item) => item.code).join("__").slice(0, 120)
+    : null;
+
   await authClient.from("ai_usage_logs").insert({
     user_id: auth.user.id,
-    model,
-    provider: settings.provider || "viscodev",
+    model: actualModel,
+    provider: actualProvider,
     status,
     latency_ms: latency,
     prompt_chars: promptText.length,
-    response_chars: reply.length,
-    error_code: errorCode,
+    response_chars: answered?.reply?.length || 0,
+    error_code: status === "success" && failures.length
+      ? ("FALLBACK_USED__" + errorCode).slice(0, 120)
+      : status === "error" ? errorCode : null,
   });
-  if (status !== "success") return send(res, 502, { error: "AI provider haikujibu vizuri. Jaribu tena baadaye.", code: errorCode });
+
+  if (!answered) {
+    return send(res, 502, {
+      error: "AI providers zote zilizojaribiwa hazikukamilisha ombi. Jaribu tena baadaye.",
+      code: errorCode || "AI_PROVIDERS_UNAVAILABLE",
+    });
+  }
+
   res.setHeader("Access-Control-Allow-Origin", "*");
-  return send(res, 200, { success: true, model, reply, latency_ms: latency });
+  return send(res, 200, {
+    success: true,
+    model: answered.model,
+    provider: answered.provider,
+    requested_model: model,
+    auto_routed: autoMode,
+    fallback_used: failures.length > 0,
+    reply: answered.reply,
+    latency_ms: latency,
+  });
 }

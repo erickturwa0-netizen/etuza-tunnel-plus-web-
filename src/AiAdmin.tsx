@@ -25,6 +25,7 @@ type UsageLog = {
   created_at: string;
 };
 const MODELS = [
+  "etuza-auto",
   "gen-ai",
   "google/gemma-4-26b-a4b-it",
   "nvidia/nemotron-3.5-super-vl",
@@ -39,10 +40,13 @@ const DEFAULT_SETTINGS: AiSettings = {
   enabled: true,
   provider: "viscodev",
   base_url: "https://viscodev.x10.mx/F-v4/",
-  default_model: "google/gemma-4-26b-a4b-it",
+  default_model: "etuza-auto",
   enabled_models: MODELS,
   updated_at: "",
 };
+function modelLabel(model: string) {
+  return model === "etuza-auto" ? "ETUZA Auto — smart routing + fallback" : model;
+}
 function prettyDate(value: string) {
   if (!value) return "—";
   const date = new Date(value);
@@ -95,6 +99,10 @@ export default function AiAdmin({ user }: { user: User }) {
     if (!supabase) return;
     if (!settings.enabled_models.length) {
       setError("Washa angalau modeli moja.");
+      return;
+    }
+    if (settings.enabled_models.every((model) => model === "etuza-auto")) {
+      setError("Washa angalau modeli moja ya primary provider ili ETUZA Auto iwe na fallback.");
       return;
     }
     if (!settings.enabled_models.includes(settings.default_model)) {
@@ -165,15 +173,15 @@ export default function AiAdmin({ user }: { user: User }) {
         <div className="ai-fields">
           <label>Provider<input value={settings.provider} onChange={(e) => setSettings({ ...settings, provider: e.target.value })} required /></label>
           <label className="ai-wide">API base URL<input type="url" value={settings.base_url} onChange={(e) => setSettings({ ...settings, base_url: e.target.value })} placeholder="https://..." required /></label>
-          <label className="ai-wide">Default model<select value={settings.default_model} onChange={(e) => setSettings({ ...settings, default_model: e.target.value })} disabled={!settings.enabled_models.length}>{settings.enabled_models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label>
+          <label className="ai-wide">Default model<select value={settings.default_model} onChange={(e) => setSettings({ ...settings, default_model: e.target.value })} disabled={!settings.enabled_models.length}>{settings.enabled_models.map((model) => <option key={model} value={model}>{modelLabel(model)}</option>)}</select></label>
         </div>
         <div className="ai-model-heading"><div><h3>Modeli zinazopatikana</h3><p>Washa modeli ambazo watumiaji wa app wataruhusiwa kuchagua.</p></div><span>{settings.enabled_models.length}/{MODELS.length} ON</span></div>
         <div className="ai-model-list">
-          {MODELS.map((model) => <label className="ai-model-row" key={model}><span>{model}</span><input type="checkbox" checked={settings.enabled_models.includes(model)} onChange={(e) => toggleModel(model, e.target.checked)} /></label>)}
+          {MODELS.map((model) => <label className="ai-model-row" key={model}><span>{modelLabel(model)}</span><input type="checkbox" checked={settings.enabled_models.includes(model)} onChange={(e) => toggleModel(model, e.target.checked)} /></label>)}
         </div>
         <div className="ai-actions"><button type="submit" className="primary-btn" disabled={saving}>{saving ? "Saving…" : "Save AI settings"}</button><button type="button" className="secondary-btn" onClick={() => void testApi()} disabled={testing || !settings.enabled}>{testing ? "Testing…" : "Test API"}</button></div>
         {testReply && <div className="ai-test-reply"><b>Jibu la API</b><p>{testReply}</p></div>}
-        <small className="ai-security">Usiweke API secret/key ndani ya APK au kwenye code ya browser. Secret ya provider itawekwa kwenye Vercel Environment Variables upande wa server ikiwa provider atahitaji key.</small>
+        <small className="ai-security">ETUZA Auto hutuma mazungumzo ya kawaida, uandishi na tafsiri kwa AimiChat; coding, research, tools, data na kazi nzito hutumia provider iliyopo. Provider ikishindwa, nyingine hujaribiwa mara moja. Ili kuwasha AimiChat, weka AIMICHAT_API_KEY kama server-only Secret kwenye Vercel. Usiweke API key ndani ya APK au browser.</small>
       </form>
       <section className="panel ai-usage">
         <div className="ai-panel-title"><div><div className="eyebrow">REQUEST MONITOR</div><h2>AI usage logs</h2><p>Maombi 30 ya mwisho kutoka ETUZA AI.</p></div><span className="ai-log-count">{logs.length} records</span></div>
