@@ -693,7 +693,8 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         const loggedOut = statusCode === DisconnectReason.loggedOut;
         deviceStatus = loggedOut ? "logged_out" : "disconnected";
         if (loggedOut) {
-          await credentialSaveChain.catch(() => {});\n          await keys.clear().catch(() => {});
+          await credentialSaveChain.catch(() => {});
+          await keys.clear().catch(() => {});
           await updateDevice(db, ownerId, {
             status: "logged_out",
             creds_ciphertext: null,
