@@ -6,6 +6,9 @@
     },
     "api/ai-chat.js": {
       "maxDuration": 300
+    },
+    "api/command-runner.js": {
+      "maxDuration": 240
     }
   }
 }
