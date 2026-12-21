@@ -6,6 +6,15 @@
     },
     "api/ai-chat.js": {
       "maxDuration": 300
+    },
+    "api/agent-schedule.js": {
+      "maxDuration": 120
+    },
+    "api/agent-worker.js": {
+      "maxDuration": 300
+    },
+    "api/agent-memory.js": {
+      "maxDuration": 30
     }
   }
 }
