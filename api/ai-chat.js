@@ -72,6 +72,7 @@ async function handleAgentToolsAction(action, req, res, authClient, user) {
       return send(res, 200, {
         success: true,
         data: result.data,
+        metaSessionId: result.data?.session?.id || null,
         logId: result.logId || null,
       });
     }
@@ -91,6 +92,34 @@ async function handleAgentToolsAction(action, req, res, authClient, user) {
         return send(res, 502, { error: "Composio haikurudisha link salama ya kuunganisha." });
       }
       return send(res, 200, { success: true, toolkit, redirectUrl });
+    }
+
+    if (action === "schemas") {
+      const toolSlug = typeof req.body?.toolSlug === "string"
+        ? req.body.toolSlug.trim().toUpperCase().slice(0, 160)
+        : "";
+      if (!/^[A-Z0-9_]{3,160}$/.test(toolSlug)) {
+        return send(res, 400, { error: "Tool slug si sahihi." });
+      }
+      const metaSessionId = typeof req.body?.metaSessionId === "string"
+        ? req.body.metaSessionId.trim().slice(0, 200)
+        : "";
+      const result = await session.executeMeta("COMPOSIO_GET_TOOL_SCHEMAS", {
+        tool_slugs: [toolSlug],
+        include: ["input_schema"],
+        ...(metaSessionId ? { session_id: metaSessionId } : {}),
+      });
+      if (result.resultType !== "completed") {
+        return send(res, 502, {
+          error: result.error || "Imeshindikana kupata input schema ya tool.",
+          resultType: result.resultType,
+        });
+      }
+      return send(res, 200, {
+        success: true,
+        data: result.data,
+        logId: result.logId || null,
+      });
     }
 
     if (action === "execute") {
@@ -114,7 +143,15 @@ async function handleAgentToolsAction(action, req, res, authClient, user) {
       if (!args) {
         return send(res, 400, { error: "arguments lazima iwe JSON object." });
       }
-      const result = await session.execute(toolSlug, args);
+      const metaSessionId = typeof req.body?.metaSessionId === "string"
+        ? req.body.metaSessionId.trim().slice(0, 200)
+        : "";
+      const result = await session.executeMeta("COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: toolSlug, arguments: args }],
+        sync_response_to_workbench: false,
+        ...(metaSessionId ? { session_id: metaSessionId } : {}),
+        thought: "Run the single tool action approved by the user.",
+      });
       if (result.resultType !== "completed") {
         return send(res, 502, {
           success: false,
@@ -123,10 +160,25 @@ async function handleAgentToolsAction(action, req, res, authClient, user) {
           logId: result.logId || null,
         });
       }
+      const data = result.data;
+      const errorCount = Number(data?.error_count || 0);
+      const successCount = Number(data?.success_count || 0);
+      if (errorCount > 0 || successCount < 1) {
+        const firstError = Array.isArray(data?.results)
+          ? data.results.find(item => item?.error)?.error
+          : null;
+        return send(res, 502, {
+          success: false,
+          resultType: result.resultType,
+          error: firstError || "Composio haikukamilisha tool call.",
+          data,
+          logId: result.logId || null,
+        });
+      }
       return send(res, 200, {
         success: true,
         resultType: result.resultType,
-        data: result.data,
+        data,
         logId: result.logId || null,
       });
     }
