@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test:messaging": "node --test test/messaging-agent.test.mjs server/whatsapp-agent/test/*.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
