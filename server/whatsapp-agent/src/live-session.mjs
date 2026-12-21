@@ -530,7 +530,13 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         safeSend(ws, { type: "error", code: "SESSION_LEASE_LOST", message: "Session control imeisha. Inaunganisha upya." });
         await cleanup("lease_lost");
         ws.close(1013, "session lease lost");
+        return;
       }
+      safeSend(ws, {
+        type: "heartbeat",
+        timestamp: new Date().toISOString(),
+        status: deviceStatus,
+      });
     }, 20000);
 
     ws.on("message", (raw) => {
