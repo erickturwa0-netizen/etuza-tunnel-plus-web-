@@ -429,7 +429,7 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop, li
     "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups",
   ]);
   const permitted = new Set([
-    "get_profile", "list_groups", "send_message",
+    "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups", "send_message",
     "update_profile_name", "update_profile_status",
     "update_profile_photo", "remove_profile_photo",
     "set_group_title", "set_group_description",
