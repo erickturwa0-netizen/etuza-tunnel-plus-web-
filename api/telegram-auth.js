@@ -1,14 +1,23 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
 import { createClient } from "@supabase/supabase-js";
 import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
+import { runWhatsAppLinkedDeviceSession } from "../server/whatsapp-agent/src/live-session.mjs";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
   res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  return res.status(status).json(body);
+  if (typeof res.status === "function" && typeof res.json === "function") {
+    return res.status(status).json(body);
+  }
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(body));
+  return res;
 }
 
 function encryptionKey() {
@@ -108,7 +117,7 @@ async function loadCredentials(row) {
   return { apiId, apiHash };
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (!["GET", "POST"].includes(req.method || "")) {
     res.setHeader("Allow", "GET, POST");
     return reply(res, 405, { error: "Method not allowed" });
@@ -569,3 +578,136 @@ export default async function handler(req, res) {
 
   return reply(res, 400, { error: "Telegram action haijulikani." });
 }
+
+
+
+const websocketServer = new WebSocketServer({
+  noServer: true,
+  maxPayload: 16 * 1024,
+  perMessageDeflate: false,
+});
+
+const server = createServer();
+
+function rejectUpgrade(socket, status, message) {
+  const body = String(message || "Connection rejected.");
+  const reason = status === 401 ? "Unauthorized"
+    : status === 403 ? "Forbidden"
+      : status === 404 ? "Not Found"
+        : status === 409 ? "Conflict"
+          : "Service Unavailable";
+  try {
+    socket.write(
+      "HTTP/1.1 " + status + " " + reason + "\r\n" +
+      "Connection: close\r\n" +
+      "Content-Type: text/plain; charset=utf-8\r\n" +
+      "Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" +
+      body
+    );
+  } finally {
+    socket.destroy();
+  }
+}
+
+function readJsonBody(req, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error("REQUEST_BODY_TOO_LARGE"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!size) {
+        resolve({});
+        return;
+      }
+      const raw = Buffer.concat(chunks).toString("utf8");
+      try {
+        const parsed = JSON.parse(raw);
+        resolve(parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {});
+      } catch {
+        reject(new Error("INVALID_JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+server.on("request", (req, res) => {
+  const parsedUrl = new URL(req.url || "/", "http://localhost");
+  req.query = Object.fromEntries(parsedUrl.searchParams.entries());
+
+  const dispatch = async () => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      req.body = {};
+    } else if (req.headers["content-type"]?.toLowerCase().includes("application/json")) {
+      req.body = await readJsonBody(req);
+    } else {
+      req.body = {};
+    }
+    await handler(req, res);
+  };
+
+  dispatch().catch((error) => {
+    const status = error?.message === "REQUEST_BODY_TOO_LARGE" ? 413
+      : error?.message === "INVALID_JSON" ? 400 : 500;
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    reply(res, status, {
+      error: status === 413 ? "Request body imezidi ukubwa unaoruhusiwa."
+        : status === 400 ? "JSON request si sahihi."
+          : "Telegram API haijaweza kukamilisha ombi.",
+    });
+  });
+});
+
+server.on("upgrade", async (req, socket, head) => {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || "/", "http://localhost");
+  } catch {
+    rejectUpgrade(socket, 404, "Invalid WebSocket URL.");
+    return;
+  }
+  if (
+    req.method !== "GET" ||
+    String(req.headers.upgrade || "").toLowerCase() !== "websocket" ||
+    parsedUrl.searchParams.get("mode") !== "whatsapp"
+  ) {
+    rejectUpgrade(socket, 404, "WebSocket endpoint not found.");
+    return;
+  }
+
+  try {
+    const auth = await getAdminClient(req);
+    if (auth.error) {
+      rejectUpgrade(socket, auth.status || 401, auth.error);
+      return;
+    }
+    websocketServer.handleUpgrade(req, socket, head, (ws) => {
+      websocketServer.emit("connection", ws, req, auth.user);
+    });
+  } catch {
+    rejectUpgrade(socket, 503, "Unable to authenticate WhatsApp connection.");
+  }
+});
+
+websocketServer.on("connection", (ws, req, user) => {
+  void runWhatsAppLinkedDeviceSession(ws, user).catch((error) => {
+    console.error("[whatsapp-linked-device] session_start_failed", {
+      ownerId: user?.id || "unknown",
+      message: String(error?.message || "unknown").slice(0, 120),
+    });
+    try { ws.close(1011, "session start failed"); } catch { /* closing */ }
+  });
+});
+
+export default server;
