@@ -8,6 +8,7 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
+import { GROUP_ACTIONS, createPolicyContext, evaluateGroupAction } from "./policy.mjs";
 
 const logger = pino({ level: "silent" });
 const activeOwners = new Map();
@@ -231,7 +232,7 @@ async function listGroups(sock, db, ownerId) {
   })).filter((group) => cleanGroupJid(group.jid));
 }
 
-async function handleGroupAction(sock, db, ownerId, message) {
+async function handleGroupAction(sock, db, ownerId, message, emergencyStop) {
   const groupJid = cleanGroupJid(message.groupJid);
   const action = String(message.action || "");
   const permitted = new Set([
@@ -259,9 +260,34 @@ async function handleGroupAction(sock, db, ownerId, message) {
 
   try {
     const metadata = await sock.groupMetadata(groupJid);
-    if (!isOwnAdmin(metadata, sock.user?.id)) {
-      await appendAudit(db, ownerId, groupJid, action, "denied", "linked_account_is_not_group_admin");
-      return { ok: false, error: "Akaunti iliyounganishwa si admin wa kundi hili.", code: "GROUP_ADMIN_REQUIRED" };
+    const isAdmin = isOwnAdmin(metadata, sock.user?.id);
+    const policyAction = {
+      add_participant: GROUP_ACTIONS.ADD_PARTICIPANT,
+      remove_participant: GROUP_ACTIONS.REMOVE_PARTICIPANT,
+      set_subject: GROUP_ACTIONS.SET_GROUP_NAME,
+      set_description: GROUP_ACTIONS.SET_GROUP_DESCRIPTION,
+      set_announcement_only: GROUP_ACTIONS.SET_ANNOUNCEMENT_ONLY,
+      set_info_admins_only: GROUP_ACTIONS.SET_INFO_EDIT_ADMINS_ONLY,
+    }[action];
+    const decision = evaluateGroupAction(policyAction, createPolicyContext({
+      mockMode: false,
+      emergencyStop,
+      ownerApproval: message.confirmed === true,
+      groupAllowlisted: true,
+      botIsAdmin: isAdmin,
+    }));
+    if (decision.decision !== "ready_after_approval") {
+      const reason = decision.reason || "policy_denied";
+      await appendAudit(db, ownerId, groupJid, action, "denied", reason);
+      return {
+        ok: false,
+        error: emergencyStop
+          ? "Emergency Stop imewashwa; vitendo vya kundi vimezuiwa."
+          : !isAdmin
+            ? "Akaunti iliyounganishwa si admin wa kundi hili."
+            : "Sera ya usalama haijaruhusu kitendo hiki.",
+        code: emergencyStop ? "EMERGENCY_STOP" : !isAdmin ? "GROUP_ADMIN_REQUIRED" : "POLICY_DENIED",
+      };
     }
 
     let result;
@@ -335,6 +361,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
   let heartbeat;
   let closing = false;
   let deviceStatus = "pairing";
+  let emergencyStop = false;
   let leaseClaimed = false;
   const current = { ws, sock: null };
   const existing = activeOwners.get(ownerId);
@@ -369,6 +396,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
     await claimLease(db, ownerId, leaseToken);
     leaseClaimed = true;
     const row = await ensureDeviceRow(db, ownerId);
+    emergencyStop = row.emergency_stop === true;
     let creds = row.creds_ciphertext
       ? openJson(row, "creds_ciphertext", "creds_iv", "creds_tag")
       : initAuthCreds();
@@ -553,6 +581,18 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           }
           return;
         }
+        if (message.type === "emergency_stop") {
+          emergencyStop = message.enabled !== false;
+          const { error } = await db.from("whatsapp_linked_devices")
+            .update({ emergency_stop: emergencyStop, updated_at: new Date().toISOString() })
+            .eq("owner_id", ownerId);
+          if (error) {
+            safeSend(ws, { type: "error", code: "EMERGENCY_STOP_SAVE_FAILED", requestId, message: "Imeshindikana kuhifadhi Emergency Stop." });
+          } else {
+            safeSend(ws, { type: "emergency_stop.result", requestId, enabled: emergencyStop });
+          }
+          return;
+        }
         if (message.type === "groups.list") {
           try {
             const groups = await listGroups(sock, db, ownerId);
@@ -591,7 +631,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           return;
         }
         if (message.type === "group.action") {
-          const result = await handleGroupAction(sock, db, ownerId, message);
+          const result = await handleGroupAction(sock, db, ownerId, message, emergencyStop);
           safeSend(ws, { type: "group.action.result", requestId, ...result });
           return;
         }
