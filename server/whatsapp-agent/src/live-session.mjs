@@ -292,14 +292,20 @@ function normalizeChatJid(value) {
   return null;
 }
 
-async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
+async function handleAccountAction(sock, db, ownerId, message, emergencyStop, liveChats = new Map(), liveContacts = new Map()) {
   const operation = String(message.operation || "");
   const args = message.arguments && typeof message.arguments === "object" &&
     !Array.isArray(message.arguments) ? message.arguments : {};
-  const readOnly = operation === "get_profile" || operation === "list_groups";
+  const readOnly = new Set([
+    "get_profile", "list_groups", "list_chats", "read_chat", "get_messages", "get_contacts",
+  ]).has(operation);
   const permitted = new Set([
     "get_profile",
     "list_groups",
+    "list_chats",
+    "read_chat",
+    "get_messages",
+    "get_contacts",
     "send_message",
     "edit_message",
     "delete_message",
@@ -352,6 +358,67 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
 
     if (operation === "list_groups") {
       return { ok: true, groups: await listGroups(sock, db, ownerId) };
+    }
+
+    if (operation === "list_chats") {
+      const groupsMap = await sock.groupFetchAllParticipating();
+      const combined = new Map();
+      for (const group of Object.values(groupsMap || {})) {
+        const jid = String(group.id || "");
+        if (!cleanGroupJid(jid)) continue;
+        combined.set(jid, {
+          peer: jid,
+          title: String(group.subject || "WhatsApp group").slice(0, 180),
+          isGroup: true,
+          participantsCount: Array.isArray(group.participants) ? group.participants.length : 0,
+          unreadCount: Number(liveChats.get(jid)?.unreadCount || 0),
+          lastMessageAt: liveChats.get(jid)?.lastMessageAt || null,
+        });
+      }
+      for (const [jid, chat] of liveChats.entries()) {
+        if (!jid || jid === "status@broadcast") continue;
+        combined.set(jid, {
+          peer: jid,
+          title: String(chat.title || jid).slice(0, 180),
+          isGroup: jid.endsWith("@g.us"),
+          unreadCount: Number(chat.unreadCount || 0),
+          lastMessageAt: chat.lastMessageAt || null,
+        });
+      }
+      return {
+        ok: true,
+        chats: [...combined.values()].slice(0, 100),
+        coverage: "Hii ni orodha ya makundi yanayoonekana na chats zilizojulikana wakati ETUZA live session iko wazi. WhatsApp historical inbox yote haija-synciwa.",
+      };
+    }
+
+    if (operation === "read_chat" || operation === "get_messages") {
+      const resolved = await resolveLiveChat(sock, args.chat || args.peer || args.target, liveChats);
+      if (!resolved.jid) return { ok: false, ...resolved };
+      const chat = resolved.chat || liveChats.get(resolved.jid);
+      return {
+        ok: true,
+        peer: resolved.jid,
+        title: chat?.title || resolved.group?.subject || resolved.jid,
+        messages: (chat?.messages || []).slice(-30),
+        coverage: chat?.messages?.length
+          ? "Ujumbe wa karibuni ulioonekana tangu ETUZA WhatsApp live session ilipounganishwa; si historia yote ya zamani."
+          : "Hakuna ujumbe wa chat hii ulioonekana kwenye live session ya sasa. Historia ya zamani haija-synciwa.",
+      };
+    }
+
+    if (operation === "get_contacts") {
+      const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+      const contacts = [...liveContacts.values()]
+        .filter(contact => !query ||
+          String(contact.name || "").toLowerCase().includes(query) ||
+          String(contact.notify || "").toLowerCase().includes(query))
+        .slice(0, 100);
+      return {
+        ok: true,
+        contacts,
+        coverage: "Hizi ni contacts zilizoonekana kwenye events za WhatsApp live session; full phone address book haija-synciwa.",
+      };
     }
 
     if (operation === "update_profile_name") {
@@ -623,7 +690,16 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
   let deviceStatus = "pairing";
   let emergencyStop = false;
   let leaseClaimed = false;
-  const current = { ws, sock: null, db: null, emergencyStop: false };
+  const liveChats = new Map();
+  const liveContacts = new Map();
+  const current = {
+    ws,
+    sock: null,
+    db: null,
+    emergencyStop: false,
+    liveChats,
+    liveContacts,
+  };
   const existing = activeOwners.get(ownerId);
   if (existing && existing.ws.readyState === 1) {
     safeSend(ws, { type: "error", code: "SESSION_ALREADY_ACTIVE", message: "WhatsApp session tayari ina connection hai. Subiri au kata connection ya zamani." });
