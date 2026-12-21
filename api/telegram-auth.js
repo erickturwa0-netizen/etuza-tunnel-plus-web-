@@ -423,6 +423,117 @@ export default async function handler(req, res) {
     }
   }
 
+  if (["listDialogs", "getMessages", "sendMessage"].includes(action)) {
+    if (row.status !== "connected" || !row.session_enc) {
+      return reply(res, 409, { error: "Unganisha Telegram personal account kwanza." });
+    }
+
+    let client;
+    try {
+      const credentials = await loadCredentials(row);
+      client = makeClient(
+        credentials.apiId,
+        credentials.apiHash,
+        decrypt(row.session_enc),
+        row,
+      );
+      await client.connect();
+      const authorized = await client.checkAuthorization();
+      if (!authorized) {
+        return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena." });
+      }
+
+      if (action === "listDialogs") {
+        const requestedLimit = Number(body.limit || 40);
+        const limit = Number.isInteger(requestedLimit)
+          ? Math.max(1, Math.min(requestedLimit, 100))
+          : 40;
+        const dialogs = await client.getDialogs({ limit });
+        const items = await Promise.all((dialogs || []).map(async (dialog) => {
+          const entity = dialog?.entity || dialog;
+          let peerId = "";
+          try {
+            peerId = String(await client.getPeerId(entity));
+          } catch {
+            peerId = String(dialog?.id || "");
+          }
+          const title = String(
+            dialog?.title ||
+            entity?.title ||
+            [entity?.firstName, entity?.lastName].filter(Boolean).join(" ") ||
+            entity?.username ||
+            peerId ||
+            "Telegram chat"
+          ).slice(0, 180);
+          return {
+            id: peerId,
+            peer: entity?.username ? "@" + entity.username : peerId,
+            title,
+            username: entity?.username || null,
+            unreadCount: Number(dialog?.unreadCount || 0),
+            isUser: Boolean(dialog?.isUser),
+            isGroup: Boolean(dialog?.isGroup),
+            isChannel: Boolean(dialog?.isChannel),
+          };
+        }));
+        return reply(res, 200, { ok: true, dialogs: items });
+      }
+
+      const peer = String(body.peer || "").trim();
+      if (!peer || peer.length > 200 || /[\r\n\0]/.test(peer)) {
+        return reply(res, 400, { error: "Chagua chat halali ya Telegram kwanza." });
+      }
+      const entity = await client.getEntity(peer);
+
+      if (action === "getMessages") {
+        const requestedLimit = Number(body.limit || 20);
+        const limit = Number.isInteger(requestedLimit)
+          ? Math.max(1, Math.min(requestedLimit, 50))
+          : 20;
+        const messages = await client.getMessages(entity, { limit });
+        return reply(res, 200, {
+          ok: true,
+          peer,
+          messages: (messages || []).map((message) => ({
+            id: message?.id != null ? String(message.id) : null,
+            text: String(message?.message || message?.text || "").slice(0, 8000),
+            senderId: message?.senderId != null ? String(message.senderId) : null,
+            outgoing: Boolean(message?.out),
+            date: message?.date instanceof Date
+              ? message.date.toISOString()
+              : Number.isFinite(Number(message?.date))
+                ? new Date(Number(message.date) * 1000).toISOString()
+                : null,
+          })),
+        });
+      }
+
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message || message.length > 4096) {
+        return reply(res, 400, { error: "Ujumbe lazima uwe na herufi 1 hadi 4096." });
+      }
+      if (body.confirmed !== true) {
+        return reply(res, 409, {
+          error: "Thibitisha kutuma ujumbe kabla ya kuendelea.",
+          code: "USER_CONFIRMATION_REQUIRED",
+        });
+      }
+      const sent = await client.sendMessage(entity, { message });
+      return reply(res, 200, {
+        ok: true,
+        sent: true,
+        peer,
+        messageId: sent?.id != null ? String(sent.id) : null,
+      });
+    } catch (error) {
+      return reply(res, 502, { error: safeTelegramError(error) });
+    } finally {
+      if (client) {
+        try { await client.disconnect(); } catch { /* ignore disconnected transport */ }
+      }
+    }
+  }
+
   if (action === "disconnect") {
     let client;
     try {
