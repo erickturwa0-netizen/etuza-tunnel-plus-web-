@@ -616,6 +616,147 @@ export default async function handler(req, res) {
     }
   }
 
+  const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
+  if (rawAttachments.length > 3) {
+    return send(res, 413, { error: "Unaweza kutuma picha zisizozidi tatu kwa ujumbe mmoja." });
+  }
+  const imageAttachments = [];
+  let totalImageBytes = 0;
+  for (const attachment of rawAttachments) {
+    const mimeType = typeof attachment?.mimeType === "string" ? attachment.mimeType.toLowerCase() : "";
+    const encoded = typeof attachment?.data === "string" ? attachment.data : "";
+    const name = typeof attachment?.name === "string" ? attachment.name.slice(0, 180) : "attachment";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+      return send(res, 415, { error: "Aina ya picha haijaungwa mkono. Tumia JPG, PNG au WEBP." });
+    }
+    if (!encoded || encoded.length > 2800000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return send(res, 413, { error: "Picha ina data isiyo sahihi au imezidi ukubwa." });
+    }
+    const bytes = Buffer.from(encoded, "base64");
+    if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+      return send(res, 413, { error: "Kila picha lazima iwe chini ya 2 MB." });
+    }
+    const validSignature =
+      (mimeType === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+      (mimeType === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+      (mimeType === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+    if (!validSignature) {
+      return send(res, 415, { error: "Muundo halisi wa picha hauendani na aina iliyotajwa." });
+    }
+    totalImageBytes += bytes.length;
+    imageAttachments.push({ name, mimeType, bytes });
+  }
+  if (totalImageBytes > 2800 * 1024) {
+    return send(res, 413, { error: "Jumla ya picha imezidi 2.8 MB." });
+  }
+
+  let thinkingMode = "balanced";
+  if (auth.user.app_metadata?.role === "admin") {
+    const { data: agentPreferences } = await authClient
+      .from("ai_agent_preferences")
+      .select("thinking_mode")
+      .eq("owner_id", auth.user.id)
+      .maybeSingle();
+    if (["fast", "balanced", "deep", "hardest"].includes(agentPreferences?.thinking_mode)) {
+      thinkingMode = agentPreferences.thinking_mode;
+    }
+  }
+
+  const useNvidiaVision = imageAttachments.length > 0 ||
+    model === "nvidia/nemotron-3.5-super-vl" ||
+    model === "nvidia/nemotron-3.5-super-vl-120b-a12b";
+
+  if (useNvidiaVision) {
+    const apiKey = process.env.NVIDIA_API_KEY;
+    if (!apiKey) {
+      return send(res, 503, {
+        error: "Image analysis / Nemotron reasoning haijawashwa. Weka NVIDIA_API_KEY kama server-only Secret kwenye Vercel.",
+        code: "NVIDIA_API_KEY_NOT_CONFIGURED",
+      });
+    }
+    const reasoningEffort = thinkingMode === "fast"
+      ? "none"
+      : thinkingMode === "balanced"
+        ? "low"
+        : "high";
+    const contentParts = [{ type: "text", text: promptText }];
+    for (const image of imageAttachments) {
+      contentParts.push({
+        type: "image_url",
+        image_url: {
+          url: "data:" + image.mimeType + ";base64," + image.bytes.toString("base64"),
+        },
+      });
+    }
+    const started = Date.now();
+    try {
+      const upstream = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + apiKey,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          messages: [{ role: "user", content: contentParts }],
+          max_tokens: 4096,
+          reasoning_effort: reasoningEffort,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(85000),
+      });
+      const raw = await upstream.text();
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error("NVIDIA_INVALID_JSON");
+      }
+      if (!upstream.ok) {
+        const detail = data?.error?.message || data?.detail || "NVIDIA_HTTP_" + upstream.status;
+        throw new Error(String(detail).slice(0, 180));
+      }
+      const reply = getText(data);
+      if (!reply) throw new Error("NVIDIA_EMPTY_REPLY");
+      const latency = Date.now() - started;
+      await authClient.from("ai_usage_logs").insert({
+        user_id: auth.user.id,
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        provider: "nvidia",
+        status: "success",
+        latency_ms: latency,
+        prompt_chars: promptText.length,
+        response_chars: reply.length,
+        error_code: null,
+      });
+      return send(res, 200, {
+        success: true,
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        reasoning_effort: reasoningEffort,
+        reply,
+        latency_ms: latency,
+      });
+    } catch (error) {
+      const latency = Date.now() - started;
+      const errorCode = String(error?.message || "NVIDIA_ERROR").slice(0, 120);
+      await authClient.from("ai_usage_logs").insert({
+        user_id: auth.user.id,
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        provider: "nvidia",
+        status: "error",
+        latency_ms: latency,
+        prompt_chars: promptText.length,
+        response_chars: 0,
+        error_code: errorCode,
+      });
+      return send(res, 502, {
+        error: "NVIDIA AI haikuweza kuchambua picha au kukamilisha reasoning. Jaribu tena.",
+        code: "NVIDIA_REQUEST_FAILED",
+      });
+    }
+  }
+
   const started = Date.now();
   let status = "error";
   let reply = "";
