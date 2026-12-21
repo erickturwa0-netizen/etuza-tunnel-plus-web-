@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'server/whatsapp-agent/**'
+      - 'api/telegram-auth.js'
+      - 'api/ai-chat.js'
+      - 'lib/messaging-agent.js'
+      - 'test/messaging-agent.test.mjs'
+      - 'package.json'
       - '.github/workflows/whatsapp-linked-device-policy.yml'
   push:
     branches: [main]
@@ -22,5 +27,11 @@ jobs:
           node-version: '22'
       - name: Install LangGraph dependencies for WhatsApp agent
         run: npm install --prefix server/whatsapp-agent --no-audit --no-fund
-      - name: Test WhatsApp policy and LangGraph orchestration
-        run: node --test server/whatsapp-agent/test/*.test.mjs
+      - name: Check messaging API and action planner syntax
+        run: |
+          node --check api/telegram-auth.js
+          node --check api/ai-chat.js
+          node --check lib/messaging-agent.js
+          node --check server/whatsapp-agent/src/live-session.mjs
+      - name: Test account action validation and WhatsApp policy
+        run: node --test test/messaging-agent.test.mjs server/whatsapp-agent/test/*.test.mjs
