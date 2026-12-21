@@ -1,3 +1,5 @@
+import { runAgentOrchestration } from "../lib/agent-orchestrator.js";
+import { runCommandRunner } from "../lib/command-runner.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
@@ -825,6 +827,14 @@ export default async function handler(req, res) {
     ? req.body.agentAction.trim()
     : "";
   if (agentAction === "subagents_run") return handleSubagentsRun(req, res, authClient, auth.user);
+  if (agentAction === "orchestrate") {
+    const result = await runAgentOrchestration(authClient, auth.user, req.body || {});
+    return send(res, result.status, result.body);
+  }
+  if (agentAction === "command_run") {
+    const result = await runCommandRunner(auth.user, req.body || {});
+    return send(res, result.status, result.body);
+  }
   if (agentAction.startsWith("workspace_")) {
     return handleWorkspaceAction(agentAction, req, res, authClient, auth.user);
   }
