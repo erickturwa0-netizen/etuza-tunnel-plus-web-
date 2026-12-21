@@ -117,7 +117,7 @@ export default async function handler(req, res) {
     return reply(res, 405, { error: "Method not allowed" });
   }
   const workerSecret = process.env.HUB_IMPORT_WORKER_SECRET || process.env.CRON_SECRET;
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!workerSecret || !match || match[1] !== workerSecret) {
     return reply(res, 401, { error: "Worker authentication required" });
   }
