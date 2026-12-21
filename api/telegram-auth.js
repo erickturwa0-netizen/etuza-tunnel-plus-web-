@@ -438,16 +438,21 @@ async function handler(req, res) {
       ? body.arguments
       : {};
     const mutating = new Set([
-      "send_message", "update_profile_name", "update_profile_bio",
-      "update_username", "update_profile_photo", "edit_message",
-      "delete_message", "pin_message", "block_user", "unblock_user",
+      "send_message", "send_image", "update_profile_name", "update_profile_bio",
+      "update_username", "update_profile_photo", "remove_profile_photo",
+      "set_chat_title", "set_chat_about", "update_chat_photo",
+      "join_chat", "leave_chat", "archive_chat", "unarchive_chat",
+      "invite_member", "kick_member", "edit_message", "delete_message",
+      "pin_message", "mark_read", "block_user", "unblock_user",
     ]);
     const allowed = new Set([
-      "get_profile", "list_chats", "read_chat", "get_contacts",
-      "send_message", "update_profile_name", "update_profile_bio",
-      "update_username", "update_profile_photo", "edit_message",
-      "delete_message", "pin_message", "mark_read", "block_user",
-      "unblock_user",
+      "get_profile", "list_chats", "read_chat", "get_contacts", "get_blocked",
+      "list_participants", "send_message", "send_image", "update_profile_name",
+      "update_profile_bio", "update_username", "update_profile_photo",
+      "remove_profile_photo", "set_chat_title", "set_chat_about",
+      "update_chat_photo", "join_chat", "leave_chat", "archive_chat",
+      "unarchive_chat", "invite_member", "kick_member", "edit_message",
+      "delete_message", "pin_message", "mark_read", "block_user", "unblock_user",
     ]);
     if (!allowed.has(command)) {
       return reply(res, 400, { error: "Telegram account action hairuhusiwi au haijaungwa mkono.", code: "UNSUPPORTED_ACCOUNT_ACTION" });
@@ -506,6 +511,20 @@ async function handler(req, res) {
         return reply(res, 200, { ok: true, dialogs: items });
       }
 
+      if (command === "get_blocked") {
+        const blocked = await client.getBlocked({ limit: 100 });
+        const items = (blocked || []).slice(0, 100).map((entry) => {
+          const peer = entry?.peer || {};
+          const id = peer?.userId || peer?.channelId || peer?.chatId || null;
+          return {
+            id: id != null ? String(id) : null,
+            date: entry?.date instanceof Date ? entry.date.toISOString() : null,
+            peerType: peer?.className || "peer",
+          };
+        });
+        return reply(res, 200, { ok: true, blocked: items });
+      }
+
       if (command === "get_contacts") {
         const contacts = await client.getContacts();
         const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
@@ -527,7 +546,7 @@ async function handler(req, res) {
       }
 
       const peer = typeof args.peer === "string" ? args.peer.trim() : "";
-      if (command !== "get_profile" && command !== "list_chats" && command !== "get_contacts") {
+      if (!["get_profile", "list_chats", "get_contacts", "get_blocked"].includes(command)) {
         if (!peer || peer.length > 200 || /[\r\n\0]/.test(peer)) {
           return reply(res, 400, { error: "Chagua chat halali ya Telegram kwanza.", code: "TELEGRAM_PEER_REQUIRED" });
         }
@@ -553,6 +572,127 @@ async function handler(req, res) {
                 : null,
           })),
         });
+      }
+
+      if (command === "list_participants") {
+        const requestedLimit = Number(args.limit || 50);
+        const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 100)) : 50;
+        const participants = await client.getParticipants(entity, { limit });
+        const items = (participants || []).slice(0, limit).map((entry) => {
+          const user = entry?.user || entry?.entity || entry;
+          return {
+            id: user?.id != null ? String(user.id) : null,
+            name: [user?.firstName, user?.lastName].filter(Boolean).join(" ").slice(0, 140),
+            username: user?.username || null,
+            isBot: user?.bot === true,
+            role: entry?.participant?.className || entry?.className || "member",
+          };
+        });
+        return reply(res, 200, { ok: true, peer, participants: items });
+      }
+
+      if (command === "set_chat_title") {
+        const value = typeof args.value === "string" ? args.value.trim() : "";
+        if (!value || value.length > 128) return reply(res, 400, { error: "Jina la group/channel lazima liwe herufi 1 hadi 128." });
+        await client.editTitle(entity, value);
+        return reply(res, 200, { ok: true, updated: true, changed: "chat_title", value });
+      }
+
+      if (command === "set_chat_about") {
+        const value = typeof args.value === "string" ? args.value.trim() : "";
+        if (value.length > 255) return reply(res, 400, { error: "Maelezo ya group/channel yamezidi herufi 255." });
+        await client.editChatAbout(entity, value);
+        return reply(res, 200, { ok: true, updated: true, changed: "chat_about", value });
+      }
+
+      if (command === "update_chat_photo") {
+        const encoded = typeof body.imageData === "string" ? body.imageData : "";
+        const mime = typeof body.imageMimeType === "string" ? body.imageMimeType.toLowerCase() : "";
+        if (!["image/jpeg", "image/png", "image/webp"].includes(mime) ||
+            !encoded || encoded.length > 2800000 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+          return reply(res, 400, { error: "Ambatisha JPG, PNG au WEBP isiyozidi 2 MB." });
+        }
+        const bytes = Buffer.from(encoded, "base64");
+        if (!bytes.length || bytes.length > 2 * 1024 * 1024) return reply(res, 413, { error: "Picha imezidi 2 MB." });
+        const valid = (mime === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+          (mime === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+          (mime === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+        if (!valid) return reply(res, 415, { error: "Muundo halisi wa picha hauendani na aina iliyotajwa." });
+        await client.editPhoto(entity, bytes);
+        return reply(res, 200, { ok: true, updated: true, changed: "chat_photo" });
+      }
+
+      if (command === "send_image") {
+        const encoded = typeof body.imageData === "string" ? body.imageData : "";
+        const mime = typeof body.imageMimeType === "string" ? body.imageMimeType.toLowerCase() : "";
+        if (!["image/jpeg", "image/png", "image/webp"].includes(mime) ||
+            !encoded || encoded.length > 2800000 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+          return reply(res, 400, { error: "Ambatisha picha ya JPG, PNG au WEBP isiyozidi 2 MB." });
+        }
+        const bytes = Buffer.from(encoded, "base64");
+        if (!bytes.length || bytes.length > 2 * 1024 * 1024) return reply(res, 413, { error: "Picha imezidi 2 MB." });
+        const caption = typeof args.caption === "string" ? args.caption.trim().slice(0, 1024) : "";
+        const sent = await client.sendFile(entity, {
+          file: bytes,
+          caption,
+          forceDocument: false,
+        });
+        return reply(res, 200, {
+          ok: true,
+          sent: true,
+          media: "image",
+          peer,
+          messageId: sent?.id != null ? String(sent.id) : null,
+        });
+      }
+
+      if (command === "join_chat") {
+        await client.joinChannel(entity);
+        return reply(res, 200, { ok: true, joined: true, peer });
+      }
+
+      if (command === "leave_chat") {
+        try {
+          await client.leaveChannel(entity);
+        } catch (leaveError) {
+          if (!String(leaveError?.message || "").includes("CHAT_ID_INVALID")) throw leaveError;
+          await client.kickParticipant(entity, "me");
+        }
+        return reply(res, 200, { ok: true, left: true, peer });
+      }
+
+      if (command === "archive_chat" || command === "unarchive_chat") {
+        await client.editPeerFolders(entity, command === "archive_chat" ? 1 : 0);
+        return reply(res, 200, { ok: true, archived: command === "archive_chat", peer });
+      }
+
+      if (command === "invite_member" || command === "kick_member") {
+        const userReference = typeof args.user === "string" ? args.user.trim() : "";
+        if (!userReference || userReference.length > 200) {
+          return reply(res, 400, { error: "Weka username au peer ya mtu unayemaanisha." });
+        }
+        const member = await client.getEntity(userReference);
+        if (command === "kick_member") {
+          await client.kickParticipant(entity, member);
+          return reply(res, 200, { ok: true, removed: true, peer, member: userReference });
+        }
+        if (entity?.className === "Channel" || entity?.className === "ChannelForbidden") {
+          await client.invoke(new Api.channels.InviteToChannel({
+            channel: entity,
+            users: [member],
+          }));
+        } else if (entity?.className === "Chat") {
+          await client.invoke(new Api.messages.AddChatUser({
+            chatId: BigInt(String(entity.id)),
+            userId: member,
+            fwdLimit: 0,
+          }));
+        } else {
+          return reply(res, 400, { error: "Aina ya kundi hili haijaungwa mkono kwa member invite." });
+        }
+        return reply(res, 200, { ok: true, invited: true, peer, member: userReference });
       }
 
       if (command === "send_message") {
@@ -595,6 +735,13 @@ async function handler(req, res) {
         }
         const updated = await client.updateUsername(value);
         return reply(res, 200, { ok: true, updated: true, username: updated?.username || value });
+      }
+
+      if (command === "remove_profile_photo") {
+        const photos = await client.getUserPhotos("me", { limit: 1 });
+        if (!photos?.length) return reply(res, 200, { ok: true, changed: "profile_photo_already_empty" });
+        await client.deleteProfilePhotos([photos[0]]);
+        return reply(res, 200, { ok: true, changed: "profile_photo_removed" });
       }
 
       if (command === "update_profile_photo") {
