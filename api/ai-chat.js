@@ -1,5 +1,6 @@
 import { runAgentOrchestration } from "../lib/agent-orchestrator.js";
 import { runCommandRunner } from "../lib/command-runner.js";
+import { buildMessagingPlan } from "../lib/messaging-command-agent.js";
 import { runMessagingCommand } from "../lib/messaging-command-agent.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
@@ -829,6 +830,10 @@ export default async function handler(req, res) {
     : "";
   if (agentAction === "messaging_command") {
     const result = await runMessagingCommand(authClient, auth.user, req.body || {});
+    return send(res, result.status, result.body);
+  }
+  if (agentAction === "messaging_plan") {
+    const result = await buildMessagingPlan(authClient, auth.user, req.body || {});
     return send(res, result.status, result.body);
   }
   if (agentAction === "network_profiles_list") {
