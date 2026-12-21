@@ -60,6 +60,8 @@ async function handleAgentToolsAction(action, req, res, authClient, user) {
       }
       const result = await session.executeMeta("COMPOSIO_SEARCH_TOOLS", {
         queries: [{ use_case: query }],
+        session: { generate_id: true },
+        search_strategy: "auto",
       });
       if (result.resultType !== "completed") {
         return send(res, 502, {
