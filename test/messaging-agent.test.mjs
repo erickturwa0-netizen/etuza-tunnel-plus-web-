@@ -70,3 +70,35 @@ test("profile-photo updates are writes, not silent actions", () => {
   });
   assert.equal(action?.requiresConfirmation, true);
 });
+
+test("WhatsApp live inbox list is read-only", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "list_chats",
+    arguments: {},
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
+
+test("WhatsApp live chat read requires an exact target but no write confirmation", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "read_chat",
+    arguments: { chat: "120363000000000@g.us", limit: 30 },
+  });
+  assert.equal(action?.requiresConfirmation, false);
+  assert.equal(validateAction({
+    platform: "whatsapp",
+    operation: "read_chat",
+    arguments: {},
+  }), null);
+});
+
+test("WhatsApp live contact lookup is read-only", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "get_contacts",
+    arguments: { query: "Asha" },
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
