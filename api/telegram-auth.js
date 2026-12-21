@@ -5,7 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { telegramProxyTransport } from "../lib/telegram-proxy.js";
-import { runWhatsAppLinkedDeviceSession } from "../server/whatsapp-agent/src/live-session.mjs";
+import { runWhatsAppLinkedDeviceSession, runWhatsAppAccountAction } from "../server/whatsapp-agent/src/live-session.mjs";
+import { executeMessagingAction } from "../lib/messaging-command-agent.js";
 
 function reply(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -181,6 +182,19 @@ async function handler(req, res) {
 
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const action = String(body.action || "");
+
+  // Account-wide AI actions are dispatched before Telegram-only encryption checks.
+  if (action === "whatsappAccountAction" || action === "accountAction") {
+    const platform = action === "whatsappAccountAction" ? "whatsapp" : "telegram";
+    const result = await executeMessagingAction(auth.client, auth.user, {
+      platform,
+      operation: body.operation,
+      arguments: body.arguments,
+      confirmed: body.confirmed === true,
+    });
+    return reply(res, result.status, result.body);
+  }
+
   try {
     encryptionKey();
   } catch {
