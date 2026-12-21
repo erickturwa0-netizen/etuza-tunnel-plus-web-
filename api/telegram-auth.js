@@ -432,6 +432,230 @@ async function handler(req, res) {
     }
   }
 
+  if (action === "accountCommand") {
+    const command = typeof body.command === "string" ? body.command : "";
+    const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments)
+      ? body.arguments
+      : {};
+    const mutating = new Set([
+      "send_message", "update_profile_name", "update_profile_bio",
+      "update_username", "update_profile_photo", "edit_message",
+      "delete_message", "pin_message", "block_user", "unblock_user",
+    ]);
+    const allowed = new Set([
+      "get_profile", "list_chats", "read_chat", "get_contacts",
+      "send_message", "update_profile_name", "update_profile_bio",
+      "update_username", "update_profile_photo", "edit_message",
+      "delete_message", "pin_message", "mark_read", "block_user",
+      "unblock_user",
+    ]);
+    if (!allowed.has(command)) {
+      return reply(res, 400, { error: "Telegram account action hairuhusiwi au haijaungwa mkono.", code: "UNSUPPORTED_ACCOUNT_ACTION" });
+    }
+    if (mutating.has(command) && body.confirmed !== true) {
+      return reply(res, 409, { error: "Thibitisha kitendo cha Telegram kwanza.", code: "USER_CONFIRMATION_REQUIRED" });
+    }
+    if (row.status !== "connected" || !row.session_enc) {
+      return reply(res, 409, { error: "Unganisha Telegram personal account kwanza." });
+    }
+
+    let client;
+    try {
+      const credentials = await loadCredentials(row);
+      client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
+      await client.connect();
+      if (!(await client.checkAuthorization())) {
+        return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena." });
+      }
+
+      if (command === "get_profile") {
+        const me = await client.getMe();
+        return reply(res, 200, {
+          ok: true,
+          profile: {
+            id: me?.id != null ? String(me.id) : null,
+            firstName: me?.firstName || "",
+            lastName: me?.lastName || "",
+            username: me?.username || null,
+            phone: me?.phone ? maskPhone(me.phone) : null,
+            bot: me?.bot === true,
+          },
+        });
+      }
+
+      if (command === "list_chats") {
+        const requestedLimit = Number(args.limit || 40);
+        const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 100)) : 40;
+        const dialogs = await client.getDialogs({ limit });
+        const items = await Promise.all((dialogs || []).map(async (dialog) => {
+          const entity = dialog?.entity || dialog;
+          let peer = "";
+          try { peer = String(await client.getPeerId(entity)); } catch { peer = String(dialog?.id || ""); }
+          return {
+            peer,
+            title: String(dialog?.title || entity?.title ||
+              [entity?.firstName, entity?.lastName].filter(Boolean).join(" ") ||
+              entity?.username || peer || "Telegram chat").slice(0, 180),
+            username: entity?.username || null,
+            unreadCount: Number(dialog?.unreadCount || 0),
+            isUser: Boolean(dialog?.isUser),
+            isGroup: Boolean(dialog?.isGroup),
+            isChannel: Boolean(dialog?.isChannel),
+          };
+        }));
+        return reply(res, 200, { ok: true, dialogs: items });
+      }
+
+      if (command === "get_contacts") {
+        const contacts = await client.getContacts();
+        const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+        const items = (contacts || [])
+          .filter((user) => {
+            if (!query) return true;
+            const name = [user?.firstName, user?.lastName, user?.username].filter(Boolean).join(" ").toLowerCase();
+            return name.includes(query);
+          })
+          .slice(0, 100)
+          .map((user) => ({
+            id: user?.id != null ? String(user.id) : null,
+            name: [user?.firstName, user?.lastName].filter(Boolean).join(" ").slice(0, 160),
+            username: user?.username || null,
+            phone: user?.phone ? maskPhone(user.phone) : null,
+            bot: user?.bot === true,
+          }));
+        return reply(res, 200, { ok: true, contacts: items });
+      }
+
+      const peer = typeof args.peer === "string" ? args.peer.trim() : "";
+      if (command !== "get_profile" && command !== "list_chats" && command !== "get_contacts") {
+        if (!peer || peer.length > 200 || /[\r\n\0]/.test(peer)) {
+          return reply(res, 400, { error: "Chagua chat halali ya Telegram kwanza.", code: "TELEGRAM_PEER_REQUIRED" });
+        }
+      }
+      const entity = peer ? await client.getEntity(peer) : null;
+
+      if (command === "read_chat") {
+        const requestedLimit = Number(args.limit || 30);
+        const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 50)) : 30;
+        const messages = await client.getMessages(entity, { limit });
+        return reply(res, 200, {
+          ok: true,
+          peer,
+          messages: (messages || []).map((message) => ({
+            id: message?.id != null ? String(message.id) : null,
+            text: String(message?.message || message?.text || "").slice(0, 8000),
+            senderId: message?.senderId != null ? String(message.senderId) : null,
+            outgoing: Boolean(message?.out),
+            date: message?.date instanceof Date
+              ? message.date.toISOString()
+              : Number.isFinite(Number(message?.date))
+                ? new Date(Number(message.date) * 1000).toISOString()
+                : null,
+          })),
+        });
+      }
+
+      if (command === "send_message") {
+        const message = typeof args.message === "string" ? args.message.trim() : "";
+        if (!message || message.length > 4096) {
+          return reply(res, 400, { error: "Ujumbe lazima uwe na herufi 1 hadi 4096." });
+        }
+        const sent = await client.sendMessage(entity, { message });
+        return reply(res, 200, {
+          ok: true, sent: true, peer,
+          messageId: sent?.id != null ? String(sent.id) : null,
+        });
+      }
+
+      if (command === "update_profile_name") {
+        const firstName = typeof args.first_name === "string" ? args.first_name.trim().slice(0, 64) : "";
+        const lastName = typeof args.last_name === "string" ? args.last_name.trim().slice(0, 64) : "";
+        const value = typeof args.value === "string" ? args.value.trim() : "";
+        const nextFirst = firstName || value || "";
+        if (!nextFirst) return reply(res, 400, { error: "Weka first name mpya." });
+        const updated = await client.updateProfile({ firstName: nextFirst, lastName });
+        return reply(res, 200, { ok: true, updated: true, profile: {
+          firstName: updated?.firstName || nextFirst,
+          lastName: updated?.lastName || lastName,
+          username: updated?.username || null,
+        } });
+      }
+
+      if (command === "update_profile_bio") {
+        const value = typeof args.value === "string" ? args.value.trim() : "";
+        if (value.length > 70) return reply(res, 400, { error: "Telegram bio isiwe zaidi ya herufi 70." });
+        const updated = await client.updateProfile({ about: value });
+        return reply(res, 200, { ok: true, updated: true, about: updated?.about || value });
+      }
+
+      if (command === "update_username") {
+        const value = typeof args.value === "string" ? args.value.trim().replace(/^@/, "") : "";
+        if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value)) {
+          return reply(res, 400, { error: "Username ya Telegram lazima iwe na herufi 5 hadi 32 na ianze na herufi." });
+        }
+        const updated = await client.updateUsername(value);
+        return reply(res, 200, { ok: true, updated: true, username: updated?.username || value });
+      }
+
+      if (command === "update_profile_photo") {
+        const encoded = typeof body.imageData === "string" ? body.imageData : "";
+        const mime = typeof body.imageMimeType === "string" ? body.imageMimeType.toLowerCase() : "";
+        if (!["image/jpeg", "image/png", "image/webp"].includes(mime) ||
+            !encoded || encoded.length > 2800000 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+          return reply(res, 400, { error: "Ambatisha picha ya JPG, PNG au WEBP isiyozidi 2 MB." });
+        }
+        const bytes = Buffer.from(encoded, "base64");
+        if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+          return reply(res, 413, { error: "Picha imezidi 2 MB." });
+        }
+        const valid = (mime === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+          (mime === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+          (mime === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+        if (!valid) return reply(res, 415, { error: "Muundo halisi wa picha hauendani na aina iliyotajwa." });
+        await client.uploadProfilePhoto({ file: bytes });
+        return reply(res, 200, { ok: true, updated: true, changed: "profile_photo" });
+      }
+
+      const messageId = Number(args.message_id);
+      if (["edit_message", "delete_message", "pin_message", "mark_read"].includes(command) &&
+          (!Number.isSafeInteger(messageId) || messageId < 1)) {
+        return reply(res, 400, { error: "Message ID si sahihi." });
+      }
+      if (command === "edit_message") {
+        const value = typeof args.value === "string" ? args.value.trim() : "";
+        if (!value || value.length > 4096) return reply(res, 400, { error: "Andika ujumbe mpya wenye herufi 1 hadi 4096." });
+        const edited = await client.editMessage(entity, { message: messageId, text: value });
+        return reply(res, 200, { ok: true, edited: true, messageId: String(edited?.id || messageId) });
+      }
+      if (command === "delete_message") {
+        await client.deleteMessages(entity, [messageId], { revoke: true });
+        return reply(res, 200, { ok: true, deleted: true, messageId: String(messageId) });
+      }
+      if (command === "pin_message") {
+        await client.pinMessage(entity, messageId);
+        return reply(res, 200, { ok: true, pinned: true, messageId: String(messageId) });
+      }
+      if (command === "mark_read") {
+        await client.markAsRead(entity, messageId);
+        return reply(res, 200, { ok: true, markedRead: true, messageId: String(messageId) });
+      }
+      if (command === "block_user" || command === "unblock_user") {
+        if (command === "block_user") await client.block(entity);
+        else await client.unblock(entity);
+        return reply(res, 200, { ok: true, blocked: command === "block_user", peer });
+      }
+
+      return reply(res, 400, { error: "Telegram account action haijakamilishwa." });
+    } catch (error) {
+      return reply(res, 502, { error: safeTelegramError(error) });
+    } finally {
+      if (client) {
+        try { await client.disconnect(); } catch { /* ignore disconnected transport */ }
+      }
+    }
+  }
+
   if (["listDialogs", "getMessages", "sendMessage"].includes(action)) {
     if (row.status !== "connected" || !row.session_enc) {
       return reply(res, 409, { error: "Unganisha Telegram personal account kwanza." });
