@@ -1181,7 +1181,7 @@ export default async function handler(req, res) {
   const actualModel = answered?.model || (providerOrder[0] === "aimichat" ? "aimichat-1" : primaryModel);
   const actualProvider = answered?.provider || (providerOrder[0] === "aimichat" ? "aimichat" : settings.provider || "primary");
   const errorCode = failures.length
-    ? failures.map((item) => item.provider.toUpperCase() + "_" + item.code).join("__").slice(0, 120)
+    ? failures.map((item) => item.code.replace(/^(PRIMARY|AIMICHAT)_/, (_, provider) => provider + "_")).join("__").slice(0, 120)
     : null;
 
   await authClient.from("ai_usage_logs").insert({
