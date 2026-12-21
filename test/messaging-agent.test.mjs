@@ -102,3 +102,37 @@ test("WhatsApp live contact lookup is read-only", () => {
   });
   assert.equal(action?.requiresConfirmation, false);
 });
+
+
+test("WhatsApp chat list is a read-only account action", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "list_chats",
+    arguments: { limit: 50 },
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
+
+test("WhatsApp recent chat read requires an explicit chat", () => {
+  const invalid = validateAction({
+    platform: "whatsapp",
+    operation: "read_chat",
+    arguments: { limit: 30 },
+  });
+  const valid = validateAction({
+    platform: "whatsapp",
+    operation: "read_chat",
+    arguments: { chat: "1234567890@s.whatsapp.net", limit: 30 },
+  });
+  assert.equal(invalid, null);
+  assert.equal(valid?.requiresConfirmation, false);
+});
+
+test("WhatsApp contact lookup is read-only", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "get_contacts",
+    arguments: { query: "Alice" },
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
