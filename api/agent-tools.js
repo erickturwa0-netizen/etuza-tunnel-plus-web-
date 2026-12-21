@@ -13,7 +13,7 @@ function text(value, maxLength = 500) {
 }
 
 async function authenticate(req) {
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!match) return { error: "Sign in required", status: 401 };
 
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
