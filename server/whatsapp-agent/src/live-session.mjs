@@ -427,9 +427,11 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop, li
   const action = String(message.action || "");
   const readOnly = new Set([
     "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups",
+    "list_participants",
   ]);
   const permitted = new Set([
-    "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups", "send_message",
+    "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups",
+    "list_participants", "send_message", "send_image", "update_chat_photo",
     "update_profile_name", "update_profile_status",
     "update_profile_photo", "remove_profile_photo",
     "set_group_title", "set_group_description",
@@ -496,6 +498,25 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop, li
       coverage: "Contacts observed from live WhatsApp events only; full address-book sync is not enabled.",
     };
   }
+  if (action === "list_participants") {
+    const resolved = await resolveAccountPeer(sock, db, ownerId, message);
+    if (!resolved.jid || !resolved.isGroup) {
+      return { ok: false, code: "GROUP_REQUIRED", error: "Chagua group moja iliyo kwenye allowlist." };
+    }
+    const metadata = await sock.groupMetadata(resolved.jid);
+    const participants = (metadata?.participants || []).slice(0, 100).map((participant) => ({
+      id: maskJid(participant.id),
+      isAdmin: participant.admin === "admin" || participant.admin === "superadmin",
+      isSuperAdmin: participant.admin === "superadmin",
+    }));
+    return {
+      ok: true,
+      peer: resolved.jid,
+      title: String(metadata?.subject || resolved.group?.subject || "WhatsApp group").slice(0, 180),
+      participants,
+    };
+  }
+
   if (action === "get_profile") {
     return {
       ok: true,
@@ -565,6 +586,90 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop, li
       action: map[action],
       phoneNumber: message.phone_number || message.phoneNumber,
     }, emergencyStop);
+  }
+
+  if (action === "send_image") {
+    const caption = typeof message.caption === "string" ? message.caption.trim().slice(0, 1024) : "";
+    const encoded = typeof message.imageData === "string" ? message.imageData : "";
+    const mime = typeof message.imageMimeType === "string" ? message.imageMimeType.toLowerCase() : "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime) ||
+        !encoded || encoded.length > 2800000 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return { ok: false, code: "INVALID_IMAGE", error: "Ambatisha JPG, PNG au WEBP isiyozidi 2 MB." };
+    }
+    const bytes = Buffer.from(encoded, "base64");
+    if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+      return { ok: false, code: "IMAGE_TOO_LARGE", error: "Picha imezidi 2 MB." };
+    }
+    const valid = (mime === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+      (mime === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+      (mime === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+    if (!valid) return { ok: false, code: "INVALID_IMAGE_SIGNATURE", error: "Picha ina muundo usiolingana na aina yake." };
+    const resolved = await resolveAccountPeer(sock, db, ownerId, message);
+    if (!resolved.jid) return { ok: false, ...resolved };
+    const image = await sharp(bytes, { limitInputPixels: 20_000_000 })
+      .rotate()
+      .resize(1600, 1600, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 86 })
+      .toBuffer();
+    await sock.sendMessage(resolved.jid, {
+      image,
+      mimetype: "image/jpeg",
+      ...(caption ? { caption } : {}),
+    });
+    const cached = liveChats.get(resolved.jid) || {
+      peer: resolved.jid,
+      title: resolved.group ? String(resolved.group.subject || resolved.jid) : maskJid(resolved.jid),
+      isGroup: resolved.isGroup,
+      messages: [],
+    };
+    cached.messages.push({
+      id: null,
+      text: caption || "[Image sent]",
+      sender: "you",
+      fromMe: true,
+      timestamp: Date.now(),
+      media: "image",
+    });
+    if (cached.messages.length > 30) cached.messages.splice(0, cached.messages.length - 30);
+    cached.lastMessageAt = Date.now();
+    liveChats.set(resolved.jid, cached);
+    return {
+      ok: true,
+      sent: true,
+      media: "image",
+      recipient: resolved.isGroup ? String(resolved.group?.subject || "WhatsApp group") : maskJid(resolved.jid),
+    };
+  }
+
+  if (action === "update_chat_photo") {
+    const resolved = await resolveAccountPeer(sock, db, ownerId, message);
+    if (!resolved.jid || !resolved.isGroup) {
+      return { ok: false, code: "GROUP_REQUIRED", error: "WhatsApp group moja iliyo allowlisted inahitajika kubadilisha group photo." };
+    }
+    const group = await sock.groupMetadata(resolved.jid);
+    if (!isOwnAdmin(group, sock.user?.id)) {
+      return { ok: false, code: "GROUP_ADMIN_REQUIRED", error: "Akaunti iliyounganishwa lazima iwe group admin." };
+    }
+    const encoded = typeof message.imageData === "string" ? message.imageData : "";
+    const mime = typeof message.imageMimeType === "string" ? message.imageMimeType.toLowerCase() : "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime) ||
+        !encoded || encoded.length > 2800000 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return { ok: false, code: "INVALID_PROFILE_IMAGE", error: "Ambatisha JPG, PNG au WEBP isiyozidi 2 MB." };
+    }
+    const bytes = Buffer.from(encoded, "base64");
+    if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+      return { ok: false, code: "PROFILE_IMAGE_TOO_LARGE", error: "Picha imezidi 2 MB." };
+    }
+    const photo = await sharp(bytes, { limitInputPixels: 20_000_000 })
+      .rotate()
+      .resize(640, 640, { fit: "cover", position: "centre" })
+      .webp({ quality: 88 })
+      .toBuffer();
+    await sock.updateProfilePicture(resolved.jid, { url: photo });
+    await appendAudit(db, ownerId, resolved.jid, "set_group_photo", "success", "owner_approved_group_photo_update");
+    return { ok: true, updated: "group_photo", group: String(group.subject || "WhatsApp group") };
   }
 
   if (action === "send_message") {
@@ -675,9 +780,9 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
     sock = makeWASocket({
       auth,
       logger,
-      browser: Browsers.ubuntu("Chrome"),
+      browser: Browsers.macOS("Desktop"),
       printQRInTerminal: false,
-      syncFullHistory: false,
+      syncFullHistory: true,
       markOnlineOnConnect: false,
       generateHighQualityLinkPreview: false,
       getMessage: async () => undefined,
@@ -761,6 +866,69 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         });
         ws.close(1012, "whatsapp connection closed");
       }
+    });
+
+    sock.ev.on("messaging-history.set", (history) => {
+      const chats = Array.isArray(history?.chats) ? history.chats : [];
+      const contacts = Array.isArray(history?.contacts) ? history.contacts : [];
+      const messages = Array.isArray(history?.messages) ? history.messages : [];
+      for (const item of chats) {
+        const peer = String(item?.id || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const previous = liveChats.get(peer) || { peer, messages: [] };
+        liveChats.set(peer, {
+          ...previous,
+          peer,
+          title: String(item?.name || item?.subject || previous.title || peer).slice(0, 120),
+          isGroup: peer.endsWith("@g.us"),
+          unreadCount: Number(item?.unreadCount || previous.unreadCount || 0),
+        });
+      }
+      for (const item of messages.slice(-5000)) {
+        const peer = String(item?.key?.remoteJid || "");
+        const text = messageText(item);
+        if (!peer || peer === "status@broadcast" || !text) continue;
+        const previous = liveChats.get(peer) || {
+          peer,
+          title: String(item?.pushName || peer).slice(0, 120),
+          isGroup: peer.endsWith("@g.us"),
+          messages: [],
+        };
+        const messageItem = {
+          id: String(item?.key?.id || ""),
+          text: text.slice(0, 1800),
+          sender: item?.key?.fromMe === true
+            ? "you"
+            : maskJid(item?.key?.participant || peer),
+          pushName: String(item?.pushName || "").slice(0, 80),
+          fromMe: item?.key?.fromMe === true,
+          timestamp: Number(item?.messageTimestamp || 0) * 1000 || Date.now(),
+        };
+        previous.messages = [...(previous.messages || []), messageItem].slice(-30);
+        previous.lastMessageAt = messageItem.timestamp;
+        liveChats.delete(peer);
+        liveChats.set(peer, previous);
+      }
+      for (const item of contacts.slice(0, 200)) {
+        const id = String(item?.id || "");
+        if (!id) continue;
+        liveContacts.set(id, {
+          id,
+          name: String(item?.name || item?.notify || "").slice(0, 80),
+        });
+      }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
+      while (liveContacts.size > 200) liveContacts.delete(liveContacts.keys().next().value);
+      safeSend(ws, {
+        type: "history.sync",
+        platform: "whatsapp",
+        chatCount: liveChats.size,
+        contactCount: liveContacts.size,
+        messageCount: messages.length,
+        progress: Number.isFinite(Number(history?.progress)) ? Number(history.progress) : null,
+        isLatest: history?.isLatest === true,
+        syncType: String(history?.syncType || "unknown"),
+      });
     });
 
     sock.ev.on("chats.upsert", (chats) => {
