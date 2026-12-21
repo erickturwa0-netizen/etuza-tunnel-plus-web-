@@ -915,16 +915,11 @@ export default async function handler(req, res) {
         .textSearch("search_document", text.slice(0, 1200), { type: "websearch", config: "simple" })
         .order("importance", { ascending: false })
         .limit(8);
-      let memoryResult = await memoryQuery;
+      const memoryResult = await memoryQuery;
       if (memoryResult.error) {
-        memoryResult = await authClient.from("ai_memories")
-          .select("category,title,content,importance,updated_at")
-          .eq("owner_id", auth.user.id)
-          .is("archived_at", null)
-          .order("pinned", { ascending: false })
-          .order("importance", { ascending: false })
-          .order("updated_at", { ascending: false })
-          .limit(5);
+        console.warn("[ai-chat] memory_search_failed", {
+          code: String(memoryResult.error.code || "MEMORY_SEARCH_FAILED").slice(0, 80),
+        });
       }
       const memories = Array.isArray(memoryResult.data) ? memoryResult.data : [];
       if (memories.length) {
