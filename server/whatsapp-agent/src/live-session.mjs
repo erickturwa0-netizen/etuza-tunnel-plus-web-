@@ -427,10 +427,19 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
     });
     current.sock = sock;
 
+    let credentialSaveChain = Promise.resolve();
+    const queueCredentialSave = (status = deviceStatus) => {
+      credentialSaveChain = credentialSaveChain
+        .catch(() => {})
+        .then(() => saveCreds(db, ownerId, creds, status))
+        .catch(() => {
+          safeSend(ws, { type: "error", code: "CREDENTIAL_SAVE_FAILED", message: "Imeshindikana kuhifadhi WhatsApp authentication state kwa usalama." });
+        });
+      return credentialSaveChain;
+    };
+
     sock.ev.on("creds.update", () => {
-      void saveCreds(db, ownerId, creds, deviceStatus).catch(() => {
-        safeSend(ws, { type: "error", code: "CREDENTIAL_SAVE_FAILED", message: "Imeshindikana kuhifadhi WhatsApp authentication state kwa usalama." });
-      });
+      void queueCredentialSave();
     });
 
     sock.ev.on("connection.update", async (update) => {
@@ -454,7 +463,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           last_seen_at: new Date().toISOString(),
           disconnect_reason: null,
         });
-        await saveCreds(db, ownerId, creds, "connected");
+        await queueCredentialSave("connected");
         safeSend(ws, {
           type: "status",
           status: "connected",
@@ -469,7 +478,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         const loggedOut = statusCode === DisconnectReason.loggedOut;
         deviceStatus = loggedOut ? "logged_out" : "disconnected";
         if (loggedOut) {
-          await keys.clear().catch(() => {});
+          await credentialSaveChain.catch(() => {});\n          await keys.clear().catch(() => {});
           await updateDevice(db, ownerId, {
             status: "logged_out",
             creds_ciphertext: null,
