@@ -5,6 +5,7 @@ import { handleAgentScheduleAction } from "../lib/agent-scheduler.js";
 import { runCommandRunner } from "../lib/command-runner.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
+import { chooseAutomaticProvider, isAimiProviderEnabled, requestAimiChat, runProviderFallback } from "../lib/ai-provider-routing.js";
 import { Composio } from "@composio/core";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
@@ -1108,37 +1109,102 @@ export default async function handler(req, res) {
     }
   }
 
-  const started = Date.now();
-  let status = "error";
-  let reply = "";
-  let errorCode = null;
-  try {
-    const endpoint = new URL(settings.base_url);
-    endpoint.searchParams.set("text", promptText);
-    endpoint.searchParams.set("model", model);
-    const upstream = await fetch(endpoint.toString(), { method: "GET", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(55000) });
-    const raw = await upstream.text();
-    let data;
-    try { data = JSON.parse(raw); } catch { throw new Error("UPSTREAM_INVALID_JSON"); }
-    if (!upstream.ok || data?.success === false) throw new Error("UPSTREAM_HTTP_" + upstream.status);
-    reply = getText(data);
-    if (!reply) throw new Error("UPSTREAM_EMPTY_REPLY");
-    status = "success";
-  } catch (error) {
-    errorCode = error instanceof Error ? error.message.slice(0, 120) : "UPSTREAM_ERROR";
+  const aimiEnabled = isAimiProviderEnabled();
+  const providers = [];
+  if (typeof settings.base_url === "string" && settings.base_url.trim()) providers.push("primary");
+  if (aimiEnabled && imageAttachments.length === 0) providers.push("aimichat");
+  if (!providers.length) {
+    return send(res, 503, { error: "Hakuna AI provider iliyosanidiwa.", code: "NO_AI_PROVIDER_CONFIGURED" });
   }
-  const latency = Date.now() - started;
-  await authClient.from("ai_usage_logs").insert({
-    user_id: auth.user.id,
-    model,
-    provider: settings.provider || "viscodev",
-    status,
-    latency_ms: latency,
-    prompt_chars: promptText.length,
-    response_chars: reply.length,
-    error_code: errorCode,
+
+  const autoRoutingEnabled = process.env.ETUZA_AUTO_MODEL_ROUTING !== "false";
+  const preferredCandidate = chooseAutomaticProvider({
+    prompt: text,
+    aimiEnabled: providers.includes("aimichat"),
+    hasImages: imageAttachments.length > 0,
+    autoRoutingEnabled,
   });
-  if (status !== "success") return send(res, 502, { error: "AI provider haikujibu vizuri. Jaribu tena baadaye.", code: errorCode });
+  const preferredProvider = providers.includes(preferredCandidate) ? preferredCandidate : providers[0];
+  const allowFallback = process.env.ETUZA_PROVIDER_FALLBACK !== "false" && imageAttachments.length === 0;
+  const started = Date.now();
+
+  const outcome = await runProviderFallback({
+    preferredProvider,
+    availableProviders: providers,
+    allowFallback,
+    invoke: async (provider) => {
+      if (provider === "aimichat") {
+        return requestAimiChat({
+          prompt: promptText,
+          thinking: thinkingMode === "deep" || thinkingMode === "hardest",
+        });
+      }
+
+      const endpoint = new URL(settings.base_url);
+      endpoint.searchParams.set("text", promptText);
+      endpoint.searchParams.set("model", model);
+      const upstream = await fetch(endpoint.toString(), {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(55000),
+      });
+      const raw = await upstream.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error("UPSTREAM_INVALID_JSON"); }
+      if (!upstream.ok || data?.success === false) throw new Error("UPSTREAM_HTTP_" + upstream.status);
+      const primaryReply = getText(data).trim();
+      if (!primaryReply) throw new Error("UPSTREAM_EMPTY_REPLY");
+      return { provider: settings.provider || "configured", model, reply: primaryReply };
+    },
+  });
+
+  for (const attempt of outcome.attempts) {
+    const logModel = attempt.model ||
+      (attempt.provider === "aimichat"
+        ? (process.env.AIMI_MODEL_QUALITY || "claude-4.5-sonnet")
+        : model);
+    const providerName = attempt.provider === "aimichat"
+      ? "aimichat"
+      : (settings.provider || "configured");
+    try {
+      await authClient.from("ai_usage_logs").insert({
+        user_id: auth.user.id,
+        model: logModel,
+        provider: providerName,
+        status: attempt.status,
+        latency_ms: attempt.latencyMs,
+        prompt_chars: promptText.length,
+        response_chars: attempt.status === "success" ? outcome.reply.length : 0,
+        error_code: attempt.errorCode || null,
+      });
+    } catch (logError) {
+      console.warn("[ai-chat] provider_usage_log_failed", {
+        provider: providerName,
+        code: String(logError?.code || "USAGE_LOG_FAILED").slice(0, 80),
+      });
+    }
+  }
+
+  if (!outcome.success) {
+    return send(res, 502, {
+      error: "AI providers wote wameshindwa kukamilisha ombi. Jaribu tena baadaye.",
+      code: "ALL_AI_PROVIDERS_FAILED",
+      attempts: outcome.attempts.map(({ provider, status, errorCode }) => ({ provider, status, errorCode })),
+      latency_ms: Date.now() - started,
+    });
+  }
+
+  const actualProvider = outcome.provider === "aimichat"
+    ? "aimichat"
+    : (settings.provider || "configured");
   res.setHeader("Access-Control-Allow-Origin", "*");
-  return send(res, 200, { success: true, model, reply, latency_ms: latency });
+  return send(res, 200, {
+    success: true,
+    model: outcome.model || model,
+    provider: actualProvider,
+    routing: "automatic",
+    fallback_used: outcome.attempts.length > 1,
+    reply: outcome.reply,
+    latency_ms: Date.now() - started,
+  });
 }
