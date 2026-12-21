@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
 
 function send(res, status, body) {
@@ -14,6 +15,352 @@ function getText(payload) {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) return content.map((part) => part?.text || "").join("");
   return "";
+}
+
+
+
+function parseConnectorEncryptionKey() {
+  const raw = process.env.ETUZA_CONNECTOR_ENCRYPTION_KEY || "";
+  if (/^[a-f0-9]{64}$/i.test(raw)) return Buffer.from(raw, "hex");
+  try {
+    const decoded = Buffer.from(raw, "base64");
+    return decoded.length === 32 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function encryptConnectorSecret(value) {
+  const key = parseConnectorEncryptionKey();
+  if (!key) return null;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(value, "utf8"),
+    cipher.final(),
+  ]);
+  return {
+    ciphertext: ciphertext.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    keyVersion: 1,
+  };
+}
+
+function parseSkillFrontmatter(skillMd) {
+  const match = /^---\s*\r?\n([\s\S]*?)\r?\n---(?:\s*\r?\n|$)/.exec(skillMd);
+  if (!match) return null;
+  const fields = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const pair = /^([a-zA-Z0-9_-]+)\s*:\s*(.*?)\s*$/.exec(line);
+    if (!pair) continue;
+    fields[pair[1]] = pair[2].replace(/^(['"])([\s\S]*)\1$/, "$2").trim();
+  }
+  if (!fields.name || !fields.description) return null;
+  return fields;
+}
+
+function safeSkillId(raw) {
+  if (typeof raw !== "string") return null;
+  const parts = raw.trim().split("/");
+  if (parts.length < 3 || parts.length > 6) return null;
+  if (parts.some(part => !/^[A-Za-z0-9._-]{1,100}$/.test(part))) return null;
+  return parts;
+}
+
+function safeConnectorBaseUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    const host = url.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+      host.includes(":") ||
+      !host.includes(".")
+    ) return null;
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+async function handleWorkspaceAction(action, req, res, authClient, user) {
+  if (user?.app_metadata?.role !== "admin") {
+    return send(res, 403, { error: "ETUZA AI Admin access inahitajika." });
+  }
+  const ownerId = user.id;
+  const body = req.body || {};
+
+  try {
+    if (action === "workspace_skills_search") {
+      const query = typeof body.query === "string" ? body.query.trim().slice(0, 100) : "";
+      if (query.length < 2) return send(res, 400, { error: "Andika angalau herufi mbili kutafuta Skill." });
+      const url = new URL("https://skills.sh/api/v1/skills/search");
+      url.searchParams.set("q", query);
+      url.searchParams.set("limit", "20");
+      const headers = { Accept: "application/json" };
+      if (process.env.ETUZA_SKILLS_API_TOKEN) {
+        headers.Authorization = "Bearer " + process.env.ETUZA_SKILLS_API_TOKEN;
+      }
+      const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+      if (!upstream.ok) {
+        return send(res, 502, {
+          error: "Skills marketplace haikupatikana sasa.",
+          upstreamStatus: upstream.status,
+        });
+      }
+      const data = await upstream.json();
+      const items = Array.isArray(data?.data) ? data.data : [];
+      return send(res, 200, {
+        success: true,
+        source: "skills.sh",
+        results: items.slice(0, 20).map(item => ({
+          id: String(item.id || ""),
+          name: String(item.name || item.slug || "Skill"),
+          slug: String(item.slug || ""),
+          source: String(item.source || ""),
+          description: String(item.description || ""),
+          installs: Number(item.installs || 0),
+          sourceType: String(item.sourceType || ""),
+          installUrl: String(item.installUrl || ""),
+          url: String(item.url || ""),
+          isDuplicate: item.isDuplicate === true,
+        })),
+      });
+    }
+
+    if (action === "workspace_skills_import") {
+      const parts = safeSkillId(body.skillId);
+      if (!parts) return send(res, 400, { error: "Skill ID si sahihi." });
+      const detailUrl = "https://skills.sh/api/v1/skills/" + parts.map(encodeURIComponent).join("/");
+      const headers = { Accept: "application/json" };
+      if (process.env.ETUZA_SKILLS_API_TOKEN) {
+        headers.Authorization = "Bearer " + process.env.ETUZA_SKILLS_API_TOKEN;
+      }
+      const upstream = await fetch(detailUrl, { headers, signal: AbortSignal.timeout(20000) });
+      if (!upstream.ok) {
+        return send(res, 502, { error: "Imeshindikana kupata maelezo ya Skill.", upstreamStatus: upstream.status });
+      }
+      const detail = await upstream.json();
+      const files = Array.isArray(detail?.files) ? detail.files : [];
+      const skillFile = files.find(item => String(item?.path || "").toLowerCase() === "skill.md")
+        || files.find(item => String(item?.path || "").toLowerCase().endsWith("/skill.md"));
+      const skillMd = typeof skillFile?.contents === "string" ? skillFile.contents : "";
+      if (!skillMd || Buffer.byteLength(skillMd, "utf8") > 262144) {
+        return send(res, 422, { error: "Skill.md haipo au imezidi ukubwa wa 256 KiB." });
+      }
+      const frontmatter = parseSkillFrontmatter(skillMd);
+      if (!frontmatter) {
+        return send(res, 422, { error: "Skill.md haina YAML frontmatter ya name na description." });
+      }
+      const slug = String(detail.slug || frontmatter.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 120);
+      if (!slug) return send(res, 422, { error: "Skill slug haijatambulika." });
+      const source = String(detail.source || parts.slice(0, -1).join("/")).slice(0, 180);
+      const sourceUrl = "https://github.com/" + source;
+      const checksum = await import("node:crypto").then(({ createHash }) =>
+        createHash("sha256").update(skillMd).digest("hex")
+      );
+      const { data: saved, error } = await authClient.from("ai_skills").insert({
+        owner_id: ownerId,
+        slug,
+        name: String(frontmatter.name).slice(0, 160),
+        description: String(frontmatter.description).slice(0, 2000),
+        source_url: sourceUrl,
+        source_type: "catalog",
+        version: String(frontmatter.version || "1.0.0").slice(0, 80),
+        skill_md: skillMd,
+        manifest: { marketplace_id: String(detail.id || body.skillId).slice(0, 300), files: files.map(f => String(f?.path || "")).slice(0, 30) },
+        checksum_sha256: checksum,
+        status: "pending_review",
+        enabled: false,
+      }).select("id,slug,name,description,source_url,source_type,version,status,enabled,created_at").single();
+      if (error) {
+        if (error.code === "23505") return send(res, 409, { error: "Skill hii tayari ipo kwenye maktaba yako." });
+        throw error;
+      }
+      return send(res, 201, { success: true, skill: saved, message: "Skill imehifadhiwa Pending Review; haijawezeshwa bado." });
+    }
+
+    if (action === "workspace_skills_list") {
+      const { data, error } = await authClient.from("ai_skills")
+        .select("id,slug,name,description,source_url,source_type,version,checksum_sha256,status,enabled,created_at,updated_at")
+        .eq("owner_id", ownerId).order("updated_at", { ascending: false }).limit(100);
+      if (error) throw error;
+      return send(res, 200, { success: true, skills: data || [] });
+    }
+
+    if (action === "workspace_skill_get") {
+      const id = typeof body.id === "string" ? body.id : "";
+      const { data, error } = await authClient.from("ai_skills")
+        .select("id,slug,name,description,source_url,source_type,version,skill_md,manifest,status,enabled,created_at,updated_at")
+        .eq("owner_id", ownerId).eq("id", id).maybeSingle();
+      if (error) throw error;
+      if (!data) return send(res, 404, { error: "Skill haijapatikana." });
+      return send(res, 200, { success: true, skill: data });
+    }
+
+    if (action === "workspace_skill_approve" || action === "workspace_skill_disable") {
+      const id = typeof body.id === "string" ? body.id : "";
+      const enabled = action === "workspace_skill_approve";
+      const update = enabled
+        ? { status: "installed", enabled: true, approved_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+        : { status: "disabled", enabled: false, updated_at: new Date().toISOString() };
+      const { data, error } = await authClient.from("ai_skills").update(update)
+        .eq("owner_id", ownerId).eq("id", id)
+        .select("id,slug,name,status,enabled,updated_at").maybeSingle();
+      if (error) throw error;
+      if (!data) return send(res, 404, { error: "Skill haijapatikana." });
+      return send(res, 200, { success: true, skill: data });
+    }
+
+    if (action === "workspace_skill_delete") {
+      if (body.confirmed !== true) return send(res, 409, { error: "Thibitisha kufuta Skill kwanza." });
+      const { error } = await authClient.from("ai_skills").delete()
+        .eq("owner_id", ownerId).eq("id", String(body.id || ""));
+      if (error) throw error;
+      return send(res, 200, { success: true });
+    }
+
+    if (action === "workspace_connectors_list") {
+      const { data, error } = await authClient.from("ai_custom_connectors")
+        .select("id,slug,name,description,base_url,openapi_spec,auth_type,auth_header_name,status,enabled,last_tested_at,created_at,updated_at")
+        .eq("owner_id", ownerId).order("updated_at", { ascending: false }).limit(100);
+      if (error) throw error;
+      return send(res, 200, {
+        success: true,
+        connectors: (data || []).map(item => ({ ...item, has_secret: item.auth_type !== "none" })),
+      });
+    }
+
+    if (action === "workspace_connector_save") {
+      const name = typeof body.name === "string" ? body.name.trim().slice(0, 160) : "";
+      const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+      const description = typeof body.description === "string" ? body.description.trim().slice(0, 2000) : "";
+      const baseUrl = safeConnectorBaseUrl(typeof body.baseUrl === "string" ? body.baseUrl.trim() : "");
+      const authType = ["none","bearer","api_key","basic","oauth2"].includes(body.authType) ? body.authType : "none";
+      const authHeaderName = typeof body.authHeaderName === "string" ? body.authHeaderName.trim().slice(0, 120) : "Authorization";
+      const spec = body.openapiSpec && typeof body.openapiSpec === "object" && !Array.isArray(body.openapiSpec)
+        ? body.openapiSpec : null;
+      if (!name || !/^[a-z0-9][a-z0-9._-]{0,119}$/.test(slug) || !baseUrl || !spec) {
+        return send(res, 400, { error: "Jaza jina, slug, HTTPS Base URL, na OpenAPI JSON object sahihi." });
+      }
+      if (!spec.openapi && !spec.swagger) {
+        return send(res, 400, { error: "OpenAPI spec inahitaji toleo la openapi au swagger." });
+      }
+      if (Buffer.byteLength(JSON.stringify(spec), "utf8") > 524288) {
+        return send(res, 413, { error: "OpenAPI spec imezidi 512 KiB." });
+      }
+      const secret = typeof body.secret === "string" ? body.secret : "";
+      let encrypted = null;
+      if (secret) {
+        if (secret.length > 8192) return send(res, 413, { error: "Connector secret imezidi ukubwa unaoruhusiwa." });
+        encrypted = encryptConnectorSecret(secret);
+        if (!encrypted) return send(res, 503, { error: "Weka ETUZA_CONNECTOR_ENCRYPTION_KEY (32-byte base64 au 64-character hex) kwenye Vercel kwanza." });
+      }
+      const existingId = typeof body.id === "string" ? body.id : "";
+      let oldSecret = null;
+      if (existingId) {
+        const { data: oldRow, error: oldError } = await authClient.from("ai_custom_connectors")
+          .select("secret_ciphertext,secret_iv,secret_tag").eq("owner_id", ownerId).eq("id", existingId).maybeSingle();
+        if (oldError) throw oldError;
+        oldSecret = oldRow;
+      }
+      if (authType !== "none" && !encrypted && !oldSecret?.secret_ciphertext) {
+        return send(res, 400, { error: "Connector hii inahitaji secret ya authentication." });
+      }
+      const row = {
+        owner_id: ownerId, slug, name, description, base_url: baseUrl,
+        openapi_spec: spec, auth_type: authType, auth_header_name: authHeaderName || "Authorization",
+        secret_ciphertext: authType === "none" ? null : (encrypted?.ciphertext || oldSecret?.secret_ciphertext || null),
+        secret_iv: authType === "none" ? null : (encrypted?.iv || oldSecret?.secret_iv || null),
+        secret_tag: authType === "none" ? null : (encrypted?.tag || oldSecret?.secret_tag || null),
+        secret_key_version: 1, status: "pending_review", enabled: false, updated_at: new Date().toISOString(),
+      };
+      const query = existingId
+        ? authClient.from("ai_custom_connectors").update(row).eq("owner_id", ownerId).eq("id", existingId)
+        : authClient.from("ai_custom_connectors").insert(row);
+      const { data, error } = await query.select("id,slug,name,description,base_url,auth_type,status,enabled,created_at,updated_at").single();
+      if (error) {
+        if (error.code === "23505") return send(res, 409, { error: "Connector yenye slug hiyo tayari ipo." });
+        throw error;
+      }
+      return send(res, 201, { success: true, connector: data, message: "Connector imehifadhiwa Pending Review; haijawezeshwa bado." });
+    }
+
+    if (action === "workspace_connector_approve" || action === "workspace_connector_disable") {
+      const id = typeof body.id === "string" ? body.id : "";
+      const enabled = action === "workspace_connector_approve";
+      const update = enabled
+        ? { status: "active", enabled: true, updated_at: new Date().toISOString() }
+        : { status: "disabled", enabled: false, updated_at: new Date().toISOString() };
+      const { data, error } = await authClient.from("ai_custom_connectors").update(update)
+        .eq("owner_id", ownerId).eq("id", id)
+        .select("id,slug,name,status,enabled,updated_at").maybeSingle();
+      if (error) throw error;
+      if (!data) return send(res, 404, { error: "Connector haijapatikana." });
+      return send(res, 200, { success: true, connector: data });
+    }
+
+    if (action === "workspace_connector_delete") {
+      if (body.confirmed !== true) return send(res, 409, { error: "Thibitisha kufuta Connector kwanza." });
+      const { error } = await authClient.from("ai_custom_connectors").delete()
+        .eq("owner_id", ownerId).eq("id", String(body.id || ""));
+      if (error) throw error;
+      return send(res, 200, { success: true });
+    }
+
+    if (action === "workspace_preferences_get") {
+      const { data, error } = await authClient.from("ai_agent_preferences")
+        .select("thinking_mode,browser_enabled,browser_write_requires_confirmation,skills_require_approval,connector_actions_require_confirmation,auto_downloads_enabled,updated_at")
+        .eq("owner_id", ownerId).maybeSingle();
+      if (error) throw error;
+      return send(res, 200, {
+        success: true,
+        preferences: data || {
+          thinking_mode: "hardest", browser_enabled: true,
+          browser_write_requires_confirmation: true, skills_require_approval: true,
+          connector_actions_require_confirmation: true, auto_downloads_enabled: false,
+        },
+      });
+    }
+
+    if (action === "workspace_preferences_save") {
+      const modes = ["fast","balanced","deep","hardest"];
+      const mode = modes.includes(body.thinking_mode) ? body.thinking_mode : "hardest";
+      const values = {
+        owner_id: ownerId, thinking_mode: mode,
+        browser_enabled: body.browser_enabled !== false,
+        browser_write_requires_confirmation: body.browser_write_requires_confirmation !== false,
+        skills_require_approval: body.skills_require_approval !== false,
+        connector_actions_require_confirmation: body.connector_actions_require_confirmation !== false,
+        auto_downloads_enabled: body.auto_downloads_enabled === true,
+        updated_at: new Date().toISOString(),
+      };
+      const { data, error } = await authClient.from("ai_agent_preferences")
+        .upsert(values, { onConflict: "owner_id" })
+        .select("thinking_mode,browser_enabled,browser_write_requires_confirmation,skills_require_approval,connector_actions_require_confirmation,auto_downloads_enabled,updated_at")
+        .single();
+      if (error) throw error;
+      return send(res, 200, { success: true, preferences: data });
+    }
+
+    return send(res, 400, { error: "Workspace action haijulikani." });
+  } catch (error) {
+    console.error("[ai-workspace] request_failed", {
+      action,
+      message: String(error?.message || "unknown").slice(0, 180),
+    });
+    return send(res, 500, { error: "ETUZA AI workspace haikuweza kukamilisha ombi." });
+  }
 }
 
 async function handleAgentToolsAction(action, req, res, authClient, user) {
@@ -221,6 +568,9 @@ export default async function handler(req, res) {
   const agentAction = typeof req.body?.agentAction === "string"
     ? req.body.agentAction.trim()
     : "";
+  if (agentAction.startsWith("workspace_")) {
+    return handleWorkspaceAction(agentAction, req, res, authClient, auth.user);
+  }
   if (agentAction) {
     return handleAgentToolsAction(agentAction, req, res, authClient, auth.user);
   }
