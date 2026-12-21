@@ -1,5 +1,6 @@
 import { runAgentOrchestration } from "../lib/agent-orchestrator.js";
 import { runCommandRunner } from "../lib/command-runner.js";
+import { runMessagingCommand } from "../lib/messaging-command-agent.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
@@ -826,6 +827,10 @@ export default async function handler(req, res) {
   const agentAction = typeof req.body?.agentAction === "string"
     ? req.body.agentAction.trim()
     : "";
+  if (agentAction === "messaging_command") {
+    const result = await runMessagingCommand(authClient, auth.user, req.body || {});
+    return send(res, result.status, result.body);
+  }
   if (agentAction === "network_profiles_list") {
     if (auth.user.app_metadata?.role !== "admin") {
       return send(res, 403, { error: "ETUZA AI Admin access inahitajika." });
