@@ -37,7 +37,7 @@ function getComposio() {
 }
 
 async function getSession(composio, user, sessionId) {
-  const ownerId = "etuza:" + user.id;
+  const ownerId = "etuza_" + user.id;
   const session = sessionId
     ? await composio.use(sessionId)
     : await composio.create(ownerId);
@@ -94,9 +94,8 @@ export default async function handler(req, res) {
       const query = text(body.query, 500);
       if (query.length < 3) return send(res, 400, { error: "Andika kazi unayotaka zana ifanye." });
 
-      const result = await session.execute("COMPOSIO_SEARCH_TOOLS", {
+      const result = await session.executeMeta("COMPOSIO_SEARCH_TOOLS", {
         queries: [{ use_case: query }],
-        session: { generate_id: true },
       });
       if (result.resultType !== "completed") {
         return send(res, 502, { error: result.error || "Composio haikuweza kutafuta tools.", resultType: result.resultType });
