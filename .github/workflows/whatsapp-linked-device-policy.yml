@@ -20,5 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test WhatsApp group authorization policy
-        run: node --test server/whatsapp-agent/test/policy.test.mjs
+      - name: Install LangGraph dependencies for WhatsApp agent
+        run: npm install --prefix server/whatsapp-agent --no-audit --no-fund
+      - name: Test WhatsApp policy and LangGraph orchestration
+        run: node --test server/whatsapp-agent/test/*.test.mjs
