@@ -845,56 +845,96 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
       }
     });
 
-    // Forward recent account-wide message/chat events to the connected ETUZA client.
-    // Durable inbox/history remains a separate opt-in storage feature.
-    sock.ev.on("messages.upsert", (payload) => {
-      const messages = (payload?.messages || []).slice(0, 30).map((item) => ({
-        id: item?.key?.id || null,
-        chat: item?.key?.remoteJid || null,
-        fromMe: item?.key?.fromMe === true,
-        pushName: String(item?.pushName || "").slice(0, 100),
-        timestamp: Number(item?.messageTimestamp || 0),
-        text: String(
-          item?.message?.conversation ||
-          item?.message?.extendedTextMessage?.text ||
-          item?.message?.imageMessage?.caption ||
-          item?.message?.videoMessage?.caption ||
-          ""
-        ).slice(0, 4000),
-        hasMedia: Boolean(item?.message?.imageMessage || item?.message?.videoMessage ||
-          item?.message?.audioMessage || item?.message?.documentMessage),
-      }));
-      if (messages.length) safeSend(ws, { type: "account.messages", mode: payload?.type || "notify", messages });
-    });
+    // Bounded live-only cache. It never writes message text or media to Supabase.
     sock.ev.on("chats.upsert", (chats) => {
-      const values = (chats || []).slice(0, 100).map((chat) => ({
-        id: chat?.id || null,
-        name: String(chat?.name || "").slice(0, 180),
-        unreadCount: Number(chat?.unreadCount || 0),
-        archived: chat?.archived === true,
-        pinned: Number(chat?.pin || 0) > 0,
-        muteEndTime: Number(chat?.muteEndTime || 0),
-      }));
-      if (values.length) safeSend(ws, { type: "account.chats", mode: "upsert", chats: values });
+      for (const item of (chats || []).slice(0, 100)) {
+        const peer = String(item?.id || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const old = liveChats.get(peer) || { peer, messages: [] };
+        liveChats.set(peer, {
+          ...old,
+          peer,
+          title: String(item?.name || old.title || peer).slice(0, 180),
+          unreadCount: Number(item?.unreadCount ?? old.unreadCount ?? 0),
+          archived: item?.archived === true,
+          pinned: Number(item?.pin || 0) > 0,
+          muteEndTime: Number(item?.muteEndTime || 0),
+          isGroup: peer.endsWith("@g.us"),
+        });
+      }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
     });
     sock.ev.on("chats.update", (chats) => {
-      const values = (chats || []).slice(0, 100).map((chat) => ({
-        id: chat?.id || null,
-        name: String(chat?.name || "").slice(0, 180),
-        unreadCount: Number(chat?.unreadCount || 0),
-        archived: chat?.archived === true,
-        pinned: Number(chat?.pin || 0) > 0,
-        muteEndTime: Number(chat?.muteEndTime || 0),
-      }));
-      if (values.length) safeSend(ws, { type: "account.chats", mode: "update", chats: values });
+      for (const item of (chats || []).slice(0, 100)) {
+        const peer = String(item?.id || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const old = liveChats.get(peer) || { peer, messages: [] };
+        liveChats.set(peer, {
+          ...old,
+          ...item,
+          peer,
+          title: String(item?.name || old.title || peer).slice(0, 180),
+          isGroup: peer.endsWith("@g.us"),
+        });
+      }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
+    });
+    sock.ev.on("messages.upsert", (payload) => {
+      for (const item of (payload?.messages || []).slice(-30)) {
+        const peer = String(item?.key?.remoteJid || "");
+        if (!peer || peer === "status@broadcast") continue;
+        const fromMe = item?.key?.fromMe === true;
+        const hasMedia = Boolean(item?.message?.imageMessage || item?.message?.videoMessage ||
+          item?.message?.audioMessage || item?.message?.documentMessage);
+        const bodyText = messageText(item) || (hasMedia ? "[Media attachment]" : "");
+        if (!bodyText) continue;
+        const timestamp = Number(item?.messageTimestamp || 0) * 1000 || Date.now();
+        const old = liveChats.get(peer) || {
+          peer,
+          title: String(item?.pushName || peer).slice(0, 180),
+          isGroup: peer.endsWith("@g.us"),
+          messages: [],
+        };
+        const messageRecord = {
+          id: String(item?.key?.id || ""),
+          text: bodyText.slice(0, 1800),
+          sender: fromMe ? "you" : String(item?.pushName || maskJid(item?.key?.participant || peer)).slice(0, 100),
+          pushName: String(item?.pushName || "").slice(0, 100),
+          fromMe,
+          timestamp,
+          hasMedia,
+        };
+        old.messages = [...(old.messages || []), messageRecord].slice(-30);
+        old.lastMessageAt = timestamp;
+        liveChats.delete(peer);
+        liveChats.set(peer, old);
+        safeSend(ws, {
+          type: "message.event",
+          platform: "whatsapp",
+          direction: fromMe ? "outgoing" : "incoming",
+          peer,
+          messageId: messageRecord.id,
+          sender: messageRecord.sender,
+          pushName: messageRecord.pushName,
+          text: messageRecord.text,
+          timestamp,
+          hasMedia,
+          isGroup: peer.endsWith("@g.us"),
+        });
+      }
+      while (liveChats.size > 100) liveChats.delete(liveChats.keys().next().value);
     });
     sock.ev.on("contacts.upsert", (contacts) => {
-      const values = (contacts || []).slice(0, 100).map((contact) => ({
-        id: contact?.id || null,
-        name: String(contact?.name || contact?.notify || "").slice(0, 120),
-        notify: String(contact?.notify || "").slice(0, 120),
-      }));
-      if (values.length) safeSend(ws, { type: "account.contacts", contacts: values });
+      for (const item of (contacts || []).slice(0, 50)) {
+        const id = String(item?.id || "");
+        if (!id) continue;
+        liveContacts.set(id, {
+          id,
+          name: String(item?.name || item?.notify || "").slice(0, 120),
+          notify: String(item?.notify || "").slice(0, 120),
+        });
+      }
+      while (liveContacts.size > 200) liveContacts.delete(liveContacts.keys().next().value);
     });
 
     sock.ev.on("group-participants.update", (event) => {
@@ -1001,7 +1041,9 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           return;
         }
         if (message.type === "account.action") {
-          const result = await handleAccountAction(sock, db, ownerId, message, emergencyStop);
+          const result = await handleAccountAction(
+            sock, db, ownerId, message, emergencyStop, liveChats, liveContacts,
+          );
           safeSend(ws, { type: "account.action.result", requestId, ...result });
           return;
         }
@@ -1135,6 +1177,8 @@ export async function runWhatsAppAccountAction(user, operation, args = {}, confi
       user.id,
       { operation, arguments: args, confirmed: confirmed === true },
       active.emergencyStop === true,
+      active.liveChats || new Map(),
+      active.liveContacts || new Map(),
     );
     return { status: direct.ok ? 200 : 409, ...direct };
   }
