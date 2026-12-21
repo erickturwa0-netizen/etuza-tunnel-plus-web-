@@ -576,7 +576,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
   let deviceStatus = "pairing";
   let emergencyStop = false;
   let leaseClaimed = false;
-  const current = { ws, sock: null };
+  const current = { ws, sock: null, db: null, emergencyStop: false };
   const existing = activeOwners.get(ownerId);
   if (existing && existing.ws.readyState === 1) {
     safeSend(ws, { type: "error", code: "SESSION_ALREADY_ACTIVE", message: "WhatsApp session tayari ina connection hai. Subiri au kata connection ya zamani." });
@@ -606,10 +606,12 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
 
   try {
     db = serviceClient();
+    current.db = db;
     await claimLease(db, ownerId, leaseToken);
     leaseClaimed = true;
     const row = await ensureDeviceRow(db, ownerId);
     emergencyStop = row.emergency_stop === true;
+    current.emergencyStop = emergencyStop;
     let creds = row.creds_ciphertext
       ? openJson(row, "creds_ciphertext", "creds_iv", "creds_tag")
       : initAuthCreds();
@@ -863,6 +865,7 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
         }
         if (message.type === "emergency_stop") {
           emergencyStop = message.enabled !== false;
+          current.emergencyStop = emergencyStop;
           const { error } = await db.from("whatsapp_linked_devices")
             .update({ emergency_stop: emergencyStop, updated_at: new Date().toISOString() })
             .eq("owner_id", ownerId);
@@ -1000,6 +1003,18 @@ export async function runWhatsAppAccountAction(user, operation, args = {}, confi
   if (typeof operation !== "string" || operation.length > 60) {
     return { ok: false, status: 400, error: "WhatsApp operation is invalid." };
   }
+  const active = activeOwners.get(user.id);
+  if (active && active.ws?.readyState === 1 && active.sock && active.db) {
+    const direct = await handleAccountAction(
+      active.sock,
+      active.db,
+      user.id,
+      { operation, arguments: args, confirmed: confirmed === true },
+      active.emergencyStop === true,
+    );
+    return { status: direct.ok ? 200 : 409, ...direct };
+  }
+
   const socket = new LocalWhatsAppActionSocket();
   const sessionPromise = runWhatsAppLinkedDeviceSession(socket, user);
   try {
