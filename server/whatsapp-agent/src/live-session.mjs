@@ -8,7 +8,8 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { GROUP_ACTIONS, createPolicyContext, evaluateGroupAction } from "./policy.mjs";
+import { GROUP_ACTIONS, createPolicyContext } from "./policy.mjs";
+import { runGroupActionPolicyGraph } from "./group-agent-graph.mjs";
 
 const logger = pino({ level: "silent" });
 const activeOwners = new Map();
@@ -269,14 +270,14 @@ async function handleGroupAction(sock, db, ownerId, message, emergencyStop) {
       set_announcement_only: GROUP_ACTIONS.SET_ANNOUNCEMENT_ONLY,
       set_info_admins_only: GROUP_ACTIONS.SET_INFO_EDIT_ADMINS_ONLY,
     }[action];
-    const decision = evaluateGroupAction(policyAction, createPolicyContext({
+    const decision = await runGroupActionPolicyGraph(policyAction, createPolicyContext({
       mockMode: false,
       emergencyStop,
       ownerApproval: message.confirmed === true,
       groupAllowlisted: true,
       botIsAdmin: isAdmin,
     }));
-    if (decision.decision !== "ready_after_approval") {
+    if (decision.status !== "ready_after_owner_approval") {
       const reason = decision.reason || "policy_denied";
       await appendAudit(db, ownerId, groupJid, action, "denied", reason);
       return {
@@ -285,8 +286,10 @@ async function handleGroupAction(sock, db, ownerId, message, emergencyStop) {
           ? "Emergency Stop imewashwa; vitendo vya kundi vimezuiwa."
           : !isAdmin
             ? "Akaunti iliyounganishwa si admin wa kundi hili."
-            : "Sera ya usalama haijaruhusu kitendo hiki.",
-        code: emergencyStop ? "EMERGENCY_STOP" : !isAdmin ? "GROUP_ADMIN_REQUIRED" : "POLICY_DENIED",
+            : decision.status === "approval_required"
+              ? "Idhini ya mmiliki inahitajika."
+              : "Sera ya usalama haijaruhusu kitendo hiki.",
+        code: emergencyStop ? "EMERGENCY_STOP" : !isAdmin ? "GROUP_ADMIN_REQUIRED" : decision.status === "approval_required" ? "CONFIRMATION_REQUIRED" : "POLICY_DENIED",
       };
     }
 
