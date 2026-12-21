@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
+import { getVercelOidcToken } from "@vercel/oidc";
 
 function send(res, status, body) {
   res.setHeader("Cache-Control", "no-store, private");
@@ -60,10 +61,24 @@ function parseSkillFrontmatter(skillMd) {
   return fields;
 }
 
+async function getSkillsApiHeaders() {
+  let token = process.env.ETUZA_SKILLS_API_TOKEN || process.env.VERCEL_OIDC_TOKEN || "";
+  if (!token) {
+    try { token = await getVercelOidcToken(); } catch { /* OIDC can be unavailable in local development. */ }
+  }
+  if (!token) {
+    throw new Error("SKILLS_OIDC_NOT_AVAILABLE");
+  }
+  return {
+    Accept: "application/json",
+    Authorization: "Bearer " + token,
+  };
+}
+
 function safeSkillId(raw) {
   if (typeof raw !== "string") return null;
   const parts = raw.trim().split("/");
-  if (parts.length < 3 || parts.length > 6) return null;
+  if (parts.length < 2 || parts.length > 6) return null;
   if (parts.some(part => !/^[A-Za-z0-9._-]{1,100}$/.test(part))) return null;
   return parts;
 }
@@ -103,9 +118,10 @@ async function handleWorkspaceAction(action, req, res, authClient, user) {
       const url = new URL("https://skills.sh/api/v1/skills/search");
       url.searchParams.set("q", query);
       url.searchParams.set("limit", "20");
-      const headers = { Accept: "application/json" };
-      if (process.env.ETUZA_SKILLS_API_TOKEN) {
-        headers.Authorization = "Bearer " + process.env.ETUZA_SKILLS_API_TOKEN;
+      let headers;
+      try { headers = await getSkillsApiHeaders(); }
+      catch {
+        return send(res, 503, { error: "Vercel OIDC haijawashwa kwenye project ya ETUZA. Washa OIDC Federation au weka token ya development.", code: "SKILLS_OIDC_NOT_AVAILABLE" });
       }
       const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
       if (!upstream.ok) {
@@ -138,9 +154,10 @@ async function handleWorkspaceAction(action, req, res, authClient, user) {
       const parts = safeSkillId(body.skillId);
       if (!parts) return send(res, 400, { error: "Skill ID si sahihi." });
       const detailUrl = "https://skills.sh/api/v1/skills/" + parts.map(encodeURIComponent).join("/");
-      const headers = { Accept: "application/json" };
-      if (process.env.ETUZA_SKILLS_API_TOKEN) {
-        headers.Authorization = "Bearer " + process.env.ETUZA_SKILLS_API_TOKEN;
+      let headers;
+      try { headers = await getSkillsApiHeaders(); }
+      catch {
+        return send(res, 503, { error: "Vercel OIDC haijawashwa kwenye project ya ETUZA. Washa OIDC Federation au weka token ya development.", code: "SKILLS_OIDC_NOT_AVAILABLE" });
       }
       const upstream = await fetch(detailUrl, { headers, signal: AbortSignal.timeout(20000) });
       if (!upstream.ok) {
@@ -165,7 +182,25 @@ async function handleWorkspaceAction(action, req, res, authClient, user) {
         .slice(0, 120);
       if (!slug) return send(res, 422, { error: "Skill slug haijatambulika." });
       const source = String(detail.source || parts.slice(0, -1).join("/")).slice(0, 180);
-      const sourceUrl = "https://github.com/" + source;
+      const sourceUrl = parts.length === 2 && source.includes(".")
+        ? "https://" + source
+        : "https://github.com/" + source;
+      let audit = null;
+      try {
+        const auditUrl = "https://skills.sh/api/v1/skills/audit/" + parts.map(encodeURIComponent).join("/");
+        const auditResponse = await fetch(auditUrl, { headers, signal: AbortSignal.timeout(12000) });
+        if (auditResponse.ok) {
+          const auditData = await auditResponse.json();
+          audit = {
+            checked_at: new Date().toISOString(),
+            audits: Array.isArray(auditData?.audits) ? auditData.audits.slice(0, 12) : [],
+          };
+        } else if (auditResponse.status !== 404) {
+          audit = { checked_at: new Date().toISOString(), unavailable: true, http_status: auditResponse.status };
+        }
+      } catch {
+        audit = { checked_at: new Date().toISOString(), unavailable: true };
+      }
       const checksum = await import("node:crypto").then(({ createHash }) =>
         createHash("sha256").update(skillMd).digest("hex")
       );
@@ -178,7 +213,7 @@ async function handleWorkspaceAction(action, req, res, authClient, user) {
         source_type: "catalog",
         version: String(frontmatter.version || "1.0.0").slice(0, 80),
         skill_md: skillMd,
-        manifest: { marketplace_id: String(detail.id || body.skillId).slice(0, 300), files: files.map(f => String(f?.path || "")).slice(0, 30) },
+        manifest: { marketplace_id: String(detail.id || body.skillId).slice(0, 300), files: files.map(f => String(f?.path || "")).slice(0, 30), security_audit: audit },
         checksum_sha256: checksum,
         status: "pending_review",
         enabled: false,
@@ -211,6 +246,21 @@ async function handleWorkspaceAction(action, req, res, authClient, user) {
     if (action === "workspace_skill_approve" || action === "workspace_skill_disable") {
       const id = typeof body.id === "string" ? body.id : "";
       const enabled = action === "workspace_skill_approve";
+      if (enabled) {
+        const { data: candidate, error: candidateError } = await authClient.from("ai_skills")
+          .select("manifest").eq("owner_id", ownerId).eq("id", id).maybeSingle();
+        if (candidateError) throw candidateError;
+        if (!candidate) return send(res, 404, { error: "Skill haijapatikana." });
+        const audits = candidate.manifest?.security_audit?.audits;
+        const unsafe = Array.isArray(audits) && audits.some(item =>
+          item?.status === "fail" ||
+          ["HIGH", "CRITICAL"].includes(String(item?.riskLevel || "").toUpperCase())
+        );
+        if (unsafe) return send(res, 409, {
+          error: "Security audit imeonyesha hatari kubwa. Skill hii haiwezi kuidhinishwa.",
+          code: "SKILL_SECURITY_AUDIT_FAILED",
+        });
+      }
       const update = enabled
         ? { status: "installed", enabled: true, approved_at: new Date().toISOString(), updated_at: new Date().toISOString() }
         : { status: "disabled", enabled: false, updated_at: new Date().toISOString() };
