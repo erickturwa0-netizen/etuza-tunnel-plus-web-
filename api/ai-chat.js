@@ -494,6 +494,11 @@ function pickSubagents(task, requested) {
     { re: /(data|statistics|analyse|analyze|chart|numbers|dataset)/i, ids: ["data_analyst","statistician","evaluation_agent"] },
     { re: /(connector|tool|skill|api integration|openapi)/i, ids: ["tool_discoverer","api_integrator","skill_curator","integration_tester"] },
     { re: /(plan|project|schedule|roadmap|milestone)/i, ids: ["project_planner","task_coordinator","progress_reporter"] },
+    { re: /(memory|remember|knowledge base|context|history)/i, ids: ["memory_curator","knowledge_retriever","context_summarizer"] },
+    { re: /(privacy|personal data|secret|credential|policy|permission)/i, ids: ["privacy_guard","secrets_guard","policy_auditor","security_supervisor"] },
+    { re: /(vision|image|photo|picture|visual|model|llm|reasoning)/i, ids: ["vision_analyst","model_router","evaluation_agent"] },
+    { re: /(market|competitor|business|trend|price research)/i, ids: ["market_analyst","open_data_analyst","fact_checker"] },
+    { re: /(deploy|release|ci|cd|pipeline|server|vps|cloud)/i, ids: ["devops_engineer","cloud_security","progress_reporter"] },
   ];
   const matched = rules.filter((r) => r.re.test(q)).flatMap((r) => r.ids);
   const defaults = matched.length ? matched : ["research_lead","web_researcher","fact_checker"];
