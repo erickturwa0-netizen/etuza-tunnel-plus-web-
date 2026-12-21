@@ -14,7 +14,7 @@ function reply(res, status, body) {
 }
 
 async function authenticate(req) {
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!match) return { error: "Sign in required", status: 401 };
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
@@ -59,7 +59,7 @@ async function planSchedule(client, prompt, now, timezone) {
     "Current local time: " + now,
     "Timezone: " + timezone,
     "User request: " + prompt,
-  ].join("\\n\\n");
+  ].join("\n\n");
   const endpoint = new URL(settings.base_url);
   endpoint.searchParams.set("text", fullPrompt);
   endpoint.searchParams.set("model", model);
