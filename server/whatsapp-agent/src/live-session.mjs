@@ -765,6 +765,8 @@ export async function runWhatsAppAccountAction(ownerId, request = {}) {
     "update_group_description",
     "add_participant",
     "remove_participant",
+    "set_announcement_only",
+    "set_info_admins_only",
   ]);
   if (!permitted.has(action)) {
     throw new Error("Kitendo hicho cha WhatsApp hakijaungwa mkono kwenye messaging agent.");
@@ -779,6 +781,8 @@ export async function runWhatsAppAccountAction(ownerId, request = {}) {
     "update_group_description",
     "add_participant",
     "remove_participant",
+    "set_announcement_only",
+    "set_info_admins_only",
   ]);
   if (writeActions.has(action) && request.confirmed !== true) {
     throw new Error("Thibitisha kitendo cha WhatsApp kabla ya kutekeleza.");
@@ -910,12 +914,15 @@ export async function runWhatsAppAccountAction(ownerId, request = {}) {
         update_group_description: "set_description",
         add_participant: "add_participant",
         remove_participant: "remove_participant",
+        set_announcement_only: "set_announcement_only",
+        set_info_admins_only: "set_info_admins_only",
       }[action];
       const resultAction = await handleGroupAction(sock, db, ownerId, {
         groupJid: jid,
         action: groupAction,
         value: request.value,
         phoneNumber: request.phoneNumber,
+        enabled: request.enabled,
         confirmed: request.confirmed === true,
       }, row.emergency_stop === true);
       if (!resultAction.ok) {
