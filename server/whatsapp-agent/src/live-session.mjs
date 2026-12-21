@@ -425,7 +425,9 @@ async function resolveAccountPeer(sock, db, ownerId, args) {
 
 async function handleAccountAction(sock, db, ownerId, message, emergencyStop, liveChats, liveContacts) {
   const action = String(message.action || "");
-  const readOnly = new Set(["get_profile", "list_groups"]);
+  const readOnly = new Set([
+    "get_profile", "list_chats", "read_chat", "get_contacts", "list_groups",
+  ]);
   const permitted = new Set([
     "get_profile", "list_groups", "send_message",
     "update_profile_name", "update_profile_status",
