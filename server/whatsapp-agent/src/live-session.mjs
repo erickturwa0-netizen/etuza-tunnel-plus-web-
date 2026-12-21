@@ -235,6 +235,53 @@ async function listGroups(sock, db, ownerId) {
   })).filter((group) => cleanGroupJid(group.jid));
 }
 
+function messageText(message) {
+  const data = message?.message || {};
+  return String(
+    data.conversation ||
+    data.extendedTextMessage?.text ||
+    data.imageMessage?.caption ||
+    data.videoMessage?.caption ||
+    data.documentMessage?.caption ||
+    data.documentWithCaptionMessage?.message?.documentMessage?.caption ||
+    data.buttonsResponseMessage?.selectedDisplayText ||
+    data.listResponseMessage?.title ||
+    ""
+  ).slice(0, 4000);
+}
+
+async function resolveLiveChat(sock, target, liveChats) {
+  const raw = typeof target === "string" ? target.trim() : "";
+  if (!raw) return { error: "Taja chat au group unayotaka kusoma.", code: "CHAT_REQUIRED" };
+  const direct = normalizeChatJid(raw);
+  if (direct) return { jid: direct };
+  const known = liveChats.get(raw);
+  if (known) return { jid: raw, chat: known };
+  let groups = [];
+  try {
+    groups = Object.values(await sock.groupFetchAllParticipating() || {});
+  } catch {
+    return { error: "Imeshindikana kupata makundi ya WhatsApp.", code: "GROUP_LIST_FAILED" };
+  }
+  const exact = groups.filter(group =>
+    String(group.subject || "").trim().toLowerCase() === raw.toLowerCase()
+  );
+  if (exact.length === 1) {
+    return { jid: exact[0].id, chat: liveChats.get(exact[0].id), group: exact[0] };
+  }
+  if (exact.length > 1) {
+    return {
+      error: "Kuna makundi zaidi ya moja yenye jina hilo. Tumia group JID ili nichague sahihi.",
+      code: "AMBIGUOUS_CHAT",
+      choices: exact.slice(0, 10).map(group => ({ jid: group.id, subject: group.subject })),
+    };
+  }
+  return {
+    error: "Chat haijapatikana kwa jina hilo kwenye chats zinazojulikana. Tumia namba au JID.",
+    code: "CHAT_NOT_FOUND",
+  };
+}
+
 function normalizeChatJid(value) {
   const raw = typeof value === "string" ? value.trim() : "";
   if (/^[0-9]+-[0-9]+@g\.us$/.test(raw)) return raw;
