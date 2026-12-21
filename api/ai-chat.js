@@ -1,5 +1,7 @@
 import { runAgentOrchestration } from "../lib/agent-orchestrator.js";
 import { buildMessagingActionPlan } from "../lib/messaging-agent.js";
+import { handleAgentMemoryAction } from "../lib/agent-memory.js";
+import { handleAgentScheduleAction } from "../lib/agent-scheduler.js";
 import { runCommandRunner } from "../lib/command-runner.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
@@ -857,6 +859,20 @@ export default async function handler(req, res) {
       dnsResolver: String(profile.dns_resolver || ""),
     }));
     return send(res, 200, { success: true, profiles });
+  }
+  if (agentAction.startsWith("memory_")) {
+    const result = await handleAgentMemoryAction(authClient, auth.user, {
+      ...(req.body || {}),
+      action: agentAction.slice("memory_".length),
+    });
+    return send(res, result.status, result.body);
+  }
+  if (agentAction.startsWith("schedule_")) {
+    const result = await handleAgentScheduleAction(authClient, auth.user, {
+      ...(req.body || {}),
+      action: agentAction.slice("schedule_".length),
+    });
+    return send(res, result.status, result.body);
   }
   if (agentAction === "messaging_plan") {
     const result = await buildMessagingActionPlan(authClient, auth.user, req.body || {});
