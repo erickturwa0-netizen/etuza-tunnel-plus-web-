@@ -9,6 +9,7 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
+import sharp from "sharp";
 import { GROUP_ACTIONS, createPolicyContext } from "./policy.mjs";
 import { runGroupActionPolicyGraph } from "./group-agent-graph.mjs";
 
@@ -338,7 +339,12 @@ async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
         (mimeType === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
       if (!signature) return { ok: false, code: "INVALID_IMAGE", error: "Muundo halisi wa picha hauendani na MIME type." };
       if (!sock.user?.id) return { ok: false, error: "WhatsApp profile haijatambulika." };
-      await sock.updateProfilePicture(sock.user.id, { url: bytes });
+      const processed = await sharp(bytes, { failOn: "error" })
+        .rotate()
+        .resize(640, 640, { fit: "cover", withoutEnlargement: true })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+      await sock.updateProfilePicture(sock.user.id, processed);
       return { ok: true, changed: "profile_picture" };
     }
 
