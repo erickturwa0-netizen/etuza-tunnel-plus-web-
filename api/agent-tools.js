@@ -44,7 +44,7 @@ async function getSession(composio, user, sessionId) {
 
   // A client cannot reuse another Supabase user's Composio session.
   const sessionOwner = session?.config?.user_id;
-  if (sessionOwner && sessionOwner !== ownerId) {
+  if (sessionOwner !== ownerId) {
     const error = new Error("Session ownership mismatch");
     error.statusCode = 403;
     throw error;
@@ -85,10 +85,10 @@ export default async function handler(req, res) {
       return send(res, 200, { success: true, sessionId: session.sessionId });
     }
 
-    const session = await getSession(composio, auth.user, sessionId);
     if (!sessionId) {
       return send(res, 400, { error: "sessionId inahitajika. Anzisha session kwanza." });
     }
+    const session = await getSession(composio, auth.user, sessionId);
 
     if (action === "search") {
       const query = text(body.query, 500);
