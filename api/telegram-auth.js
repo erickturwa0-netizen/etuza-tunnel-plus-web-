@@ -465,6 +465,7 @@ async function handler(req, res) {
     }
 
     let client;
+    let telegramAuthorized = false;
     try {
       const credentials = await loadCredentials(row);
       client = makeClient(credentials.apiId, credentials.apiHash, decrypt(row.session_enc), row);
@@ -472,6 +473,7 @@ async function handler(req, res) {
       if (!(await client.checkAuthorization())) {
         return reply(res, 409, { error: "Telegram session imeisha. Unganisha tena." });
       }
+      telegramAuthorized = true;
 
       if (command === "get_profile") {
         const me = await client.getMe();
@@ -797,6 +799,21 @@ async function handler(req, res) {
     } catch (error) {
       return reply(res, 502, { error: safeTelegramError(error) });
     } finally {
+      if (client && telegramAuthorized) {
+        try {
+          const savedSession = client.session?.save?.();
+          if (typeof savedSession === "string" && savedSession) {
+            await updateSettings(auth.client, {
+              session_enc: encrypt(savedSession),
+              updated_by: auth.user.id,
+            });
+          }
+        } catch {
+          console.warn("[telegram-auth] account_session_refresh_failed", {
+            ownerId: auth.user.id,
+          });
+        }
+      }
       if (client) {
         try { await client.disconnect(); } catch { /* ignore disconnected transport */ }
       }
