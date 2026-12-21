@@ -209,6 +209,7 @@ async function handler(req, res) {
       "send_message", "update_profile", "update_username", "rename_chat",
       "update_chat_about", "edit_message", "delete_message_for_me",
       "mark_read", "pin_message", "unpin_message", "mute_chat", "unmute_chat",
+      "update_profile_picture", "remove_profile_picture",
       "block_contact", "unblock_contact",
     ]);
     if (!allowed.has(operation)) {
@@ -334,6 +335,35 @@ async function handler(req, res) {
         });
       }
 
+      if (operation === "update_profile_picture") {
+        const encoded = typeof values.imageBase64 === "string" ? values.imageBase64 : "";
+        const mimeType = typeof values.mimeType === "string" ? values.mimeType.toLowerCase() : "";
+        if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType) ||
+            !encoded || encoded.length > 2800000 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+          return reply(res, 400, { error: "Tuma picha ya JPG, PNG au WEBP iliyo chini ya 2 MB." });
+        }
+        const bytes = Buffer.from(encoded, "base64");
+        if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+          return reply(res, 413, { error: "Picha ya profile imezidi 2 MB." });
+        }
+        const signature =
+          (mimeType === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+          (mimeType === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+          (mimeType === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+        if (!signature) return reply(res, 415, { error: "Muundo halisi wa picha hauendani na MIME type." });
+        await client.uploadProfilePhoto({ file: bytes });
+        return reply(res, 200, { ok: true, changed: "profile_picture" });
+      }
+
+      if (operation === "remove_profile_picture") {
+        const photos = await client.getUserPhotos("me", { limit: 1 });
+        const latest = Array.isArray(photos) ? photos[0] : null;
+        if (!latest) return reply(res, 200, { ok: true, changed: "profile_picture_already_empty" });
+        await client.deleteProfilePhotos([latest]);
+        return reply(res, 200, { ok: true, changed: "latest_profile_picture_removed" });
+      }
+
       if (operation === "update_profile") {
         const params = {};
         if (typeof values.firstName === "string") params.firstName = values.firstName.trim().slice(0, 64);
@@ -388,7 +418,7 @@ async function handler(req, res) {
         if (!Number.isSafeInteger(messageId) || messageId <= 0 || !text || text.length > 4096) {
           return reply(res, 400, { error: "Message ID na maandishi mapya vinahitajika." });
         }
-        const updated = await client.editMessage(entity, { messageId, message: text });
+        const updated = await client.editMessage(entity, { message: messageId, text });
         return reply(res, 200, { ok: true, edited: true, peer, messageId: updated?.id || messageId });
       }
 
