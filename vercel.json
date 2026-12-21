@@ -3,6 +3,9 @@
   "functions": {
     "api/telegram-auth.js": {
       "maxDuration": 300
+    },
+    "api/ai-chat.js": {
+      "maxDuration": 300
     }
   }
 }
