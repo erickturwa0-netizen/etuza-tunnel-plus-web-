@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { createClient } from "@supabase/supabase-js";
 import makeWASocket, {
   BufferJSON,
@@ -231,6 +232,209 @@ async function listGroups(sock, db, ownerId) {
     restrict: group.restrict === true,
     allowlisted: allowed.get(group.id) === true,
   })).filter((group) => cleanGroupJid(group.jid));
+}
+
+function normalizeChatJid(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (/^[0-9]+-[0-9]+@g\.us$/.test(raw)) return raw;
+  if (/^[0-9]+@s\.whatsapp\.net$/.test(raw)) return raw;
+  if (/^[0-9]+:[0-9]+@s\.whatsapp\.net$/.test(raw)) return raw;
+  const digits = raw.replace(/^\+/, "").replace(/\D/g, "");
+  if (/^[1-9]\d{7,14}$/.test(digits)) return digits + "@s.whatsapp.net";
+  return null;
+}
+
+async function handleAccountAction(sock, db, ownerId, message, emergencyStop) {
+  const operation = String(message.operation || "");
+  const args = message.arguments && typeof message.arguments === "object" &&
+    !Array.isArray(message.arguments) ? message.arguments : {};
+  const readOnly = operation === "get_profile" || operation === "list_groups";
+  const permitted = new Set([
+    "get_profile",
+    "list_groups",
+    "send_message",
+    "edit_message",
+    "delete_message",
+    "mark_read",
+    "update_profile_name",
+    "update_profile_status",
+    "update_profile_picture",
+    "remove_profile_picture",
+    "rename_group",
+    "update_group_description",
+    "add_group_participant",
+    "remove_group_participant",
+    "chat_mute",
+    "chat_unmute",
+    "chat_pin",
+    "chat_unpin",
+  ]);
+  if (!permitted.has(operation)) {
+    return { ok: false, code: "UNSUPPORTED_ACCOUNT_ACTION", error: "Kitendo hiki cha WhatsApp hakijaunganishwa kwenye ETUZA bado." };
+  }
+  if (!readOnly && message.confirmed !== true) {
+    return { ok: false, code: "CONFIRMATION_REQUIRED", error: "Thibitisha kitendo cha WhatsApp kabla ya kuendelea." };
+  }
+  if (!readOnly && emergencyStop) {
+    return { ok: false, code: "EMERGENCY_STOP", error: "Emergency Stop imewashwa; mabadiliko ya WhatsApp yamezuiwa." };
+  }
+
+  try {
+    if (operation === "get_profile") {
+      const me = sock.user || {};
+      let profilePicture = null;
+      if (me.id) {
+        try { profilePicture = await sock.profilePictureUrl(me.id, "image"); } catch { /* privacy may hide profile images */ }
+      }
+      let about = null;
+      if (me.id) {
+        try { about = await sock.fetchStatus(me.id); } catch { /* status may be private */ }
+      }
+      return {
+        ok: true,
+        profile: {
+          jid: me.id || null,
+          name: me.name || null,
+          phoneMask: maskJid(me.id),
+          about: typeof about === "string" ? about.slice(0, 139) : null,
+          profilePictureUrl: profilePicture,
+        },
+      };
+    }
+
+    if (operation === "list_groups") {
+      return { ok: true, groups: await listGroups(sock, db, ownerId) };
+    }
+
+    if (operation === "update_profile_name") {
+      const name = typeof args.name === "string" ? args.name.trim() : "";
+      if (!name || name.length > 25) return { ok: false, error: "Jina la WhatsApp lazima liwe herufi 1 hadi 25." };
+      await sock.updateProfileName(name);
+      return { ok: true, changed: "profile_name", name };
+    }
+
+    if (operation === "update_profile_status") {
+      const status = typeof args.status === "string" ? args.status.trim() : "";
+      if (status.length > 139) return { ok: false, error: "About ya WhatsApp isizidi herufi 139." };
+      await sock.updateProfileStatus(status);
+      return { ok: true, changed: "profile_status", status };
+    }
+
+    if (operation === "update_profile_picture") {
+      const encoded = typeof args.imageBase64 === "string" ? args.imageBase64 : "";
+      const mimeType = typeof args.mimeType === "string" ? args.mimeType.toLowerCase() : "";
+      if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType) ||
+          !encoded || encoded.length > 2800000 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+        return { ok: false, code: "INVALID_IMAGE", error: "Tuma picha ya JPG, PNG au WEBP iliyo chini ya 2 MB." };
+      }
+      const bytes = Buffer.from(encoded, "base64");
+      if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+        return { ok: false, code: "INVALID_IMAGE", error: "Picha imezidi 2 MB." };
+      }
+      const signature =
+        (mimeType === "image/png" && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+        (mimeType === "image/jpeg" && bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+        (mimeType === "image/webp" && bytes.length > 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+      if (!signature) return { ok: false, code: "INVALID_IMAGE", error: "Muundo halisi wa picha hauendani na MIME type." };
+      if (!sock.user?.id) return { ok: false, error: "WhatsApp profile haijatambulika." };
+      await sock.updateProfilePicture(sock.user.id, { url: bytes });
+      return { ok: true, changed: "profile_picture" };
+    }
+
+    if (operation === "remove_profile_picture") {
+      if (!sock.user?.id) return { ok: false, error: "WhatsApp profile haijatambulika." };
+      await sock.removeProfilePicture(sock.user.id);
+      return { ok: true, changed: "profile_picture_removed" };
+    }
+
+    if (operation === "send_message") {
+      const jid = normalizeChatJid(args.chat);
+      const text = typeof args.message === "string" ? args.message.trim() : "";
+      if (!jid || !text || text.length > 4096) {
+        return { ok: false, code: "INVALID_MESSAGE", error: "Weka namba/chat sahihi na ujumbe wa herufi 1 hadi 4096." };
+      }
+      const sent = await sock.sendMessage(jid, { text });
+      return { ok: true, sent: true, chat: jid, messageId: sent?.key?.id || null };
+    }
+
+    if (operation === "edit_message") {
+      const jid = normalizeChatJid(args.chat);
+      const messageId = typeof args.messageId === "string" ? args.messageId.trim() : "";
+      const text = typeof args.message === "string" ? args.message.trim() : "";
+      if (!jid || !messageId || !text || text.length > 4096 || args.fromMe !== true) {
+        return { ok: false, code: "INVALID_MESSAGE_EDIT", error: "Hariri ujumbe wako tu; chat, messageId na maandishi mapya vinahitajika." };
+      }
+      const edited = await sock.sendMessage(jid, {
+        text,
+        edit: { remoteJid: jid, id: messageId, fromMe: true },
+      });
+      return { ok: true, edited: true, chat: jid, messageId: edited?.key?.id || messageId };
+    }
+
+    if (operation === "delete_message") {
+      const jid = normalizeChatJid(args.chat);
+      const messageId = typeof args.messageId === "string" ? args.messageId.trim() : "";
+      if (!jid || !messageId || args.fromMe !== true) {
+        return { ok: false, code: "INVALID_MESSAGE_DELETE", error: "Futa ujumbe uliotumwa na akaunti yako tu; chat na messageId vinahitajika." };
+      }
+      await sock.sendMessage(jid, {
+        delete: { remoteJid: jid, id: messageId, fromMe: true },
+      });
+      return { ok: true, deletedForEveryone: true, chat: jid, messageId };
+    }
+
+    if (operation === "mark_read") {
+      const jid = normalizeChatJid(args.chat);
+      const messageId = typeof args.messageId === "string" ? args.messageId.trim() : "";
+      if (!jid || !messageId) return { ok: false, error: "Chat na messageId vinahitajika." };
+      await sock.readMessages([{
+        remoteJid: jid,
+        id: messageId,
+        fromMe: args.fromMe === true,
+      }]);
+      return { ok: true, markedRead: true, chat: jid, messageId };
+    }
+
+    if (operation === "rename_group" || operation === "update_group_description" ||
+        operation === "add_group_participant" || operation === "remove_group_participant") {
+      const groupJid = cleanGroupJid(args.groupJid);
+      if (!groupJid) return { ok: false, error: "Group JID si sahihi." };
+      const action = {
+        rename_group: "set_subject",
+        update_group_description: "set_description",
+        add_group_participant: "add_participant",
+        remove_group_participant: "remove_participant",
+      }[operation];
+      const groupResult = await handleGroupAction(sock, db, ownerId, {
+        groupJid,
+        action,
+        value: action === "set_subject" ? args.title : args.description,
+        phoneNumber: args.phoneNumber,
+        confirmed: message.confirmed === true,
+      }, emergencyStop);
+      return groupResult;
+    }
+
+    if (["chat_mute", "chat_unmute", "chat_pin", "chat_unpin"].includes(operation)) {
+      const jid = normalizeChatJid(args.chat);
+      if (!jid) return { ok: false, error: "Chat JID au namba si sahihi." };
+      const modification = operation === "chat_mute"
+        ? { mute: Number(args.durationMs) > 0 ? Math.min(Number(args.durationMs), 604800000) : 604800000 }
+        : operation === "chat_unmute"
+          ? { mute: null }
+          : operation === "chat_pin"
+            ? { pin: true }
+            : { pin: false };
+      await sock.chatModify(modification, jid);
+      return { ok: true, changed: operation, chat: jid };
+    }
+
+    return { ok: false, code: "UNSUPPORTED_ACCOUNT_ACTION", error: "Kitendo hiki hakijaungwa mkono." };
+  } catch (error) {
+    logger.warn({ event: "account_action_failed", operation, code: String(error?.message || "unknown").slice(0, 120) });
+    return { ok: false, code: "WHATSAPP_ACTION_FAILED", error: "WhatsApp haikuweza kukamilisha kitendo hicho. Kagua ruhusa na ujaribu tena." };
+  }
 }
 
 async function handleGroupAction(sock, db, ownerId, message, emergencyStop) {
@@ -509,6 +713,58 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
       }
     });
 
+    // Forward recent account-wide message/chat events to the connected ETUZA client.
+    // Durable inbox/history remains a separate opt-in storage feature.
+    sock.ev.on("messages.upsert", (payload) => {
+      const messages = (payload?.messages || []).slice(0, 30).map((item) => ({
+        id: item?.key?.id || null,
+        chat: item?.key?.remoteJid || null,
+        fromMe: item?.key?.fromMe === true,
+        pushName: String(item?.pushName || "").slice(0, 100),
+        timestamp: Number(item?.messageTimestamp || 0),
+        text: String(
+          item?.message?.conversation ||
+          item?.message?.extendedTextMessage?.text ||
+          item?.message?.imageMessage?.caption ||
+          item?.message?.videoMessage?.caption ||
+          ""
+        ).slice(0, 4000),
+        hasMedia: Boolean(item?.message?.imageMessage || item?.message?.videoMessage ||
+          item?.message?.audioMessage || item?.message?.documentMessage),
+      }));
+      if (messages.length) safeSend(ws, { type: "account.messages", mode: payload?.type || "notify", messages });
+    });
+    sock.ev.on("chats.upsert", (chats) => {
+      const values = (chats || []).slice(0, 100).map((chat) => ({
+        id: chat?.id || null,
+        name: String(chat?.name || "").slice(0, 180),
+        unreadCount: Number(chat?.unreadCount || 0),
+        archived: chat?.archived === true,
+        pinned: Number(chat?.pin || 0) > 0,
+        muteEndTime: Number(chat?.muteEndTime || 0),
+      }));
+      if (values.length) safeSend(ws, { type: "account.chats", mode: "upsert", chats: values });
+    });
+    sock.ev.on("chats.update", (chats) => {
+      const values = (chats || []).slice(0, 100).map((chat) => ({
+        id: chat?.id || null,
+        name: String(chat?.name || "").slice(0, 180),
+        unreadCount: Number(chat?.unreadCount || 0),
+        archived: chat?.archived === true,
+        pinned: Number(chat?.pin || 0) > 0,
+        muteEndTime: Number(chat?.muteEndTime || 0),
+      }));
+      if (values.length) safeSend(ws, { type: "account.chats", mode: "update", chats: values });
+    });
+    sock.ev.on("contacts.upsert", (contacts) => {
+      const values = (contacts || []).slice(0, 100).map((contact) => ({
+        id: contact?.id || null,
+        name: String(contact?.name || contact?.notify || "").slice(0, 120),
+        notify: String(contact?.notify || "").slice(0, 120),
+      }));
+      if (values.length) safeSend(ws, { type: "account.contacts", contacts: values });
+    });
+
     sock.ev.on("group-participants.update", (event) => {
       safeSend(ws, {
         type: "group.event",
@@ -611,6 +867,11 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
           }
           return;
         }
+        if (message.type === "account.action") {
+          const result = await handleAccountAction(sock, db, ownerId, message, emergencyStop);
+          safeSend(ws, { type: "account.action.result", requestId, ...result });
+          return;
+        }
         if (message.type === "groups.list") {
           try {
             const groups = await listGroups(sock, db, ownerId);
@@ -675,5 +936,107 @@ export async function runWhatsAppLinkedDeviceSession(ws, user) {
     });
     await cleanup("startup_failed");
     ws.close(1011, "session startup failed");
+  }
+}
+
+
+class LocalWhatsAppActionSocket extends EventEmitter {
+  constructor() {
+    super();
+    this.readyState = 1;
+    this.sent = [];
+    this.waiters = [];
+  }
+
+  send(raw) {
+    let payload;
+    try { payload = JSON.parse(String(raw)); } catch { return; }
+    this.sent.push(payload);
+    for (const waiter of [...this.waiters]) {
+      if (waiter.predicate(payload)) {
+        this.waiters = this.waiters.filter((item) => item !== waiter);
+        waiter.resolve(payload);
+      }
+    }
+  }
+
+  waitFor(predicate, timeoutMs = 30000) {
+    const existing = this.sent.find(predicate);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const waiter = { predicate, resolve, reject };
+      this.waiters.push(waiter);
+      const timeout = setTimeout(() => {
+        this.waiters = this.waiters.filter((item) => item !== waiter);
+        reject(new Error("WHATSAPP_ACTION_TIMEOUT"));
+      }, timeoutMs);
+      waiter.resolve = (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      };
+    });
+  }
+
+  close(code = 1000, reason = "closed") {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.emit("close", code, Buffer.from(String(reason)));
+  }
+
+  terminate() {
+    this.close(1000, "terminated");
+  }
+}
+
+/** Runs one allowlisted WhatsApp account action using the saved linked-device session. */
+export async function runWhatsAppAccountAction(user, operation, args = {}, confirmed = false) {
+  if (!user?.id) return { ok: false, status: 401, error: "ETUZA user session is required." };
+  if (typeof operation !== "string" || operation.length > 60) {
+    return { ok: false, status: 400, error: "WhatsApp operation is invalid." };
+  }
+  const socket = new LocalWhatsAppActionSocket();
+  const sessionPromise = runWhatsAppLinkedDeviceSession(socket, user);
+  try {
+    const connected = await socket.waitFor(
+      (event) => event.type === "status" && event.status === "connected" ||
+        event.type === "error",
+      35000,
+    );
+    if (connected.type === "error") {
+      return { ok: false, status: 409, code: connected.code, error: connected.message };
+    }
+    const resultPromise = socket.waitFor(
+      (event) => event.type === "account.action.result" || event.type === "error",
+      25000,
+    );
+    socket.emit("message", Buffer.from(JSON.stringify({
+      type: "account.action",
+      operation,
+      arguments: args,
+      confirmed: confirmed === true,
+      requestId: "http-" + randomBytes(8).toString("hex"),
+    })));
+    const result = await resultPromise;
+    if (result.type === "error") {
+      return { ok: false, status: 502, code: result.code, error: result.message };
+    }
+    return { status: result.ok ? 200 : 409, ...result };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 502,
+      code: String(error?.message || "WHATSAPP_ACTION_FAILED").slice(0, 120),
+      error: "WhatsApp session haikukamilisha ombi. Unganisha tena kisha ujaribu.",
+    };
+  } finally {
+    try {
+      socket.emit("message", Buffer.from(JSON.stringify({ type: "disconnect" })));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      socket.close(1000, "one-shot action complete");
+    } catch { /* cleanup */ }
+    await Promise.race([
+      sessionPromise.catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ]);
   }
 }
