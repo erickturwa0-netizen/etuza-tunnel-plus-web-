@@ -7,7 +7,7 @@ function reply(res, status, body) {
 }
 
 async function authenticate(req) {
-  const match = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || "");
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!match) return { error: "Sign in required", status: 401 };
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
@@ -27,7 +27,7 @@ function safeText(value, max) {
 }
 
 function containsSecret(value) {
-  return /(password|passcode|otp|one.time.code|session[_ -]?key|api[_ -]?key|secret|private[_ -]?key)\\s*[:=]/i.test(value) ||
+  return /(password|passcode|otp|one.time.code|session[_ -]?key|api[_ -]?key|secret|private[_ -]?key)\s*[:=]/i.test(value) ||
     /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/i.test(value);
 }
 
@@ -80,7 +80,7 @@ export default async function handler(req, res) {
     const category = ["preference", "decision", "project_state", "instruction", "general"].includes(body.category)
       ? body.category : "general";
     if (!title || !content) return reply(res, 400, { error: "Memory inahitaji title na content." });
-    if (containsSecret(title + "\\n" + content)) {
+    if (containsSecret(title + "\n" + content)) {
       return reply(res, 400, { error: "Usihifadhi password, OTP, API key, session token au private key kwenye memory." });
     }
     const tags = Array.isArray(body.tags)
