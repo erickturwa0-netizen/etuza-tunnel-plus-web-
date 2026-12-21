@@ -769,6 +769,20 @@ export async function runWhatsAppAccountAction(ownerId, request = {}) {
   if (!permitted.has(action)) {
     throw new Error("Kitendo hicho cha WhatsApp hakijaungwa mkono kwenye messaging agent.");
   }
+  const writeActions = new Set([
+    "update_profile_name",
+    "update_profile_status",
+    "set_profile_photo",
+    "remove_profile_photo",
+    "send_message",
+    "rename_group",
+    "update_group_description",
+    "add_participant",
+    "remove_participant",
+  ]);
+  if (writeActions.has(action) && request.confirmed !== true) {
+    throw new Error("Thibitisha kitendo cha WhatsApp kabla ya kutekeleza.");
+  }
   if (activeOwners.get(ownerId)?.ws?.readyState === 1) {
     throw new Error("WhatsApp connector ina session hai. Funga ukurasa wa QR/Groups kisha tuma amri tena.");
   }
