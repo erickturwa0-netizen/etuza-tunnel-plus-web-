@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateAction } from "../lib/messaging-agent.js";
+
+test("Telegram inbox read is read-only", () => {
+  const action = validateAction({
+    platform: "telegram",
+    operation: "list_chats",
+    arguments: { limit: 50 },
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
+
+test("profile reads are read-only", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "get_profile",
+    arguments: {},
+  });
+  assert.equal(action?.requiresConfirmation, false);
+});
+
+test("sending a Telegram message requires confirmation", () => {
+  const action = validateAction({
+    platform: "telegram",
+    operation: "send_message",
+    arguments: { peer: "@example_user", message: "Hello" },
+  });
+  assert.equal(action?.requiresConfirmation, true);
+});
+
+test("marking messages as read requires confirmation", () => {
+  const action = validateAction({
+    platform: "whatsapp",
+    operation: "mark_read",
+    arguments: { chat: "+255700000000", messageId: "m-1" },
+  });
+  assert.equal(action?.requiresConfirmation, true);
+});
+
+test("WhatsApp group rename requires a known group identifier", () => {
+  assert.equal(validateAction({
+    platform: "whatsapp",
+    operation: "rename_group",
+    arguments: { title: "New name" },
+  }), null);
+});
+
+test("message send is rejected when target or content is missing", () => {
+  assert.equal(validateAction({
+    platform: "telegram",
+    operation: "send_message",
+    arguments: { message: "Hello" },
+  }), null);
+});
+
+test("unregistered account operations are rejected", () => {
+  assert.equal(validateAction({
+    platform: "whatsapp",
+    operation: "export_all_private_sessions",
+    arguments: {},
+  }), null);
+});
+
+test("profile-photo updates are writes, not silent actions", () => {
+  const action = validateAction({
+    platform: "telegram",
+    operation: "update_profile_picture",
+    arguments: {},
+  });
+  assert.equal(action?.requiresConfirmation, true);
+});
