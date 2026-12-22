@@ -17,7 +17,7 @@ test("web search rejects an empty query without network access", async () => {
 test("webpage reader blocks localhost before making a request", async () => {
   const result = await runChatTool("fetch_webpage", { url: "http://127.0.0.1:8080/admin" });
   assert.equal(result.success, false);
-  assert.match(result.stderr, /HTTP\(S\)|Private|local/i);
+  assert.match(result.stderr, /public|private|local/i);
 });
 
 test("API GET blocks private IP destinations", async () => {
