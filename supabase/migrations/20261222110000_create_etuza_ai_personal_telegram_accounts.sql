@@ -20,6 +20,7 @@ create table if not exists public.ai_telegram_linked_accounts (
   proxy_host text,
   proxy_port integer check (proxy_port is null or proxy_port between 1 and 65535),
   proxy_secret_enc text,
+  updated_by uuid references auth.users(id) on delete set null,
   updated_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
   check (
