@@ -189,14 +189,27 @@ export default function HubAdmin({ userId }: { userId: string }) {
     if (!supabase) throw new Error("Supabase haijasanidiwa.");
     const { data, error: sessionError } = await supabase.auth.getSession();
     if (sessionError || !data.session) throw new Error("Ingia tena kwenye Admin Panel.");
-    const response = await fetch(endpoint, {
-      method: payload ? "POST" : "GET",
-      headers: {
-        Authorization: "Bearer " + data.session.access_token,
-        ...(payload ? { "Content-Type": "application/json" } : {}),
-      },
-      body: payload ? JSON.stringify(payload) : undefined,
-    });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: payload ? "POST" : "GET",
+        headers: {
+          Authorization: "Bearer " + data.session.access_token,
+          ...(payload ? { "Content-Type": "application/json" } : {}),
+        },
+        body: payload ? JSON.stringify(payload) : undefined,
+        signal: controller.signal,
+      });
+    } catch (fetchError) {
+      if (controller.signal.aborted) {
+        throw new Error("Telegram imechelewa kujibu. Hakikisha internet/MTProxy iko sawa, kisha jaribu tena.");
+      }
+      throw fetchError;
+    } finally {
+      window.clearTimeout(timeout);
+    }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Telegram service haipatikani.");
     return result;
