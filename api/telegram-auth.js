@@ -533,7 +533,7 @@ async function handler(req, res) {
           return reply(res, 400, { error: "Telegram username iwe herufi 5 hadi 32, ianze na herufi na itumie a-z, 0-9 au underscore." });
         }
         const updated = await client.updateUsername(username);
-        await updateSettings(auth.client, {
+        await updateSettings(store, {
           telegram_username: updated?.username || username,
           updated_by: auth.user.id,
         });
@@ -640,7 +640,7 @@ async function handler(req, res) {
       return reply(res, 400, { error: "Weka host, port na secret ya MTProxy kabla ya kuiwasha." });
     }
     try {
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         proxy_enabled: enabled,
         proxy_host: host || null,
         proxy_port: port,
@@ -729,7 +729,7 @@ async function handler(req, res) {
         return reply(res, 409, { error: "Telegram imeomba uthibitisho wa email kwa login hii. Kwa sasa tumia namba/session iliyowahi kuidhinishwa au jaribu baadaye." });
       }
       const session = client.session.save();
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         phone_enc: encrypt(phone),
         phone_code_hash_enc: encrypt(result.phoneCodeHash),
         session_enc: encrypt(session),
@@ -786,7 +786,7 @@ async function handler(req, res) {
           return reply(res, 409, { error: "Namba hii haijaingia kwenye akaunti iliyopo. ETUZA HUB haitafungua akaunti mpya ya Telegram." });
         }
         const user = result?.user || await client.getMe();
-        await updateSettings(auth.client, {
+        await updateSettings(store, {
           session_enc: encrypt(client.session.save()),
           status: "connected",
           phone_code_hash_enc: null,
@@ -806,7 +806,7 @@ async function handler(req, res) {
       } catch (error) {
         const errorName = String(error?.errorMessage || error?.message || "");
         if (/SESSION_PASSWORD_NEEDED/i.test(errorName)) {
-          await updateSettings(auth.client, {
+          await updateSettings(store, {
             session_enc: encrypt(client.session.save()),
             status: "password_required",
             code_attempts: 0,
@@ -814,7 +814,7 @@ async function handler(req, res) {
           });
           return reply(res, 200, { ok: true, status: "password_required", needsPassword: true });
         }
-        await updateSettings(auth.client, { code_attempts: Number(row.code_attempts || 0) + 1 });
+        await updateSettings(store, { code_attempts: Number(row.code_attempts || 0) + 1 });
         return reply(res, 400, { error: safeTelegramError(error) });
       }
     } catch (error) {
@@ -842,7 +842,7 @@ async function handler(req, res) {
         onError: async () => true,
       });
       const me = user || await client.getMe();
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         session_enc: encrypt(client.session.save()),
         status: "connected",
         phone_code_hash_enc: null,
@@ -995,7 +995,7 @@ async function handler(req, res) {
         try { await client.disconnect(); } catch { /* ignore disconnected transport */ }
       }
     }
-    await updateSettings(auth.client, {
+    await updateSettings(store, {
       phone_enc: null,
       phone_code_hash_enc: null,
       session_enc: null,
