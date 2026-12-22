@@ -17,6 +17,9 @@ on:
       - "lib/autonomous-agent.js"
       - "lib/command-runner.js"
       - "lib/agent-orchestrator.js"
+      - "lib/chat-tools.js"
+      - "test/chat-tools.test.mjs"
+      - ".github/workflows/autonomous-agent-validation.yml"
 
 jobs:
   syntax:
