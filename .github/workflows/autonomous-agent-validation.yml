@@ -2,12 +2,14 @@ name: Validate autonomous backend agent
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/chat-native-web-github-network-tools]
     paths:
       - "api/ai-chat.js"
       - "lib/autonomous-agent.js"
       - "lib/command-runner.js"
       - "lib/agent-orchestrator.js"
+      - "lib/chat-tools.js"
+      - "test/chat-tools.test.mjs"
       - ".github/workflows/autonomous-agent-validation.yml"
   pull_request:
     paths:
@@ -15,6 +17,9 @@ on:
       - "lib/autonomous-agent.js"
       - "lib/command-runner.js"
       - "lib/agent-orchestrator.js"
+      - "lib/chat-tools.js"
+      - "test/chat-tools.test.mjs"
+      - ".github/workflows/autonomous-agent-validation.yml"
 
 jobs:
   syntax:
@@ -30,3 +35,5 @@ jobs:
           node --check lib/autonomous-agent.js
           node --check lib/command-runner.js
           node --check lib/agent-orchestrator.js
+          node --check lib/chat-tools.js
+          node --test test/chat-tools.test.mjs
