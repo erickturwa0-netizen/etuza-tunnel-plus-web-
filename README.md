@@ -90,3 +90,19 @@ Only proxies that pass the complete test are returned by the authenticated GET /
 - CRON_SECRET — random secret used to authorize the Vercel Cron scan endpoint; server-side only.
 
 The two SOCKS5-specific secrets have been added to the Vercel project environments. Never add them to VITE_* variables or expose them to the browser. Apply the migration in supabase/migrations/20261213130000_create_socks5_proxy_pool.sql before uploading proxy lists.
+
+
+## ETUZA AI chat research tools
+
+The authenticated ETUZA AI chat agent can select these server-side tools automatically:
+
+- `firecrawl_scrape` — Firecrawl v2 clean Markdown extraction. `FIRECRAWL_API_KEY` is optional for the limited keyless scrape endpoint; set it as a server-only Vercel environment variable for the account's higher limits.
+- `crawl_website` — Crawlee CheerioCrawler for a bounded same-domain crawl (maximum 8 pages), with robots.txt support and public-host validation.
+- `playwright_scrape` — Playwright over a remote Chrome DevTools Protocol browser. Configure `PLAYWRIGHT_CDP_URL` as a server-only Vercel environment variable to enable it. If it is absent, the chat agent can use the Android Browser Agent for interactive browser tasks.
+- `web_search`, `github_search`, and `fetch_webpage` remain available for search and direct page reading.
+
+The crawler and browser tools are read-only. They reject private/internal destinations and do not submit forms, send messages, publish content, or change account settings. Do not expose Firecrawl or browser endpoint credentials to the Android app.
+
+## Personal messaging connector sessions
+
+Supabase Auth must have **Allow anonymous sign-ins** enabled for the Android app. WhatsApp and Telegram sessions are tied to the authenticated Supabase user ID, including anonymous guest users. Telegram personal sessions are stored separately from the shared ETUZA HUB configuration/session; the shared HUB row is only used for app-level Telegram API credentials and defaults. Admin-only actions such as changing those shared API credentials and viewing privileged analytics remain admin-gated.

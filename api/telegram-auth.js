@@ -98,10 +98,8 @@ function serviceClient() {
 }
 
 async function createAccountStore(auth) {
-  if (auth.isAdmin) {
-    return { db: auth.client, table: "hub_telegram_settings", key: "id", value: 1, isAdmin: true };
-  }
-
+  // Every ETUZA AI user, including admins, gets a private Telegram session.
+  // The shared ETUZA HUB row is used only for app-level API credentials/default proxy.
   const db = serviceClient();
   let { data, error } = await db.from("ai_telegram_linked_accounts")
     .select("*").eq("owner_id", auth.user.id).maybeSingle();
