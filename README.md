@@ -105,4 +105,4 @@ The crawler and browser tools are read-only. They reject private/internal destin
 
 ## Personal messaging connector sessions
 
-WhatsApp and Telegram sessions are tied to the authenticated Supabase user ID, including anonymous guest users. Telegram personal sessions are stored separately from the shared ETUZA HUB configuration/session; the shared HUB row is only used for app-level Telegram API credentials and defaults. Admin-only actions such as changing those shared API credentials and viewing privileged analytics remain admin-gated.
+Supabase Auth must have **Allow anonymous sign-ins** enabled for the Android app. WhatsApp and Telegram sessions are tied to the authenticated Supabase user ID, including anonymous guest users. Telegram personal sessions are stored separately from the shared ETUZA HUB configuration/session; the shared HUB row is only used for app-level Telegram API credentials and defaults. Admin-only actions such as changing those shared API credentials and viewing privileged analytics remain admin-gated.
