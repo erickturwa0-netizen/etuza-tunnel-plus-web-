@@ -1,0 +1,29 @@
+name: Validate autonomous backend agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/ai-chat.js"
+      - "lib/autonomous-agent.js"
+      - "lib/command-runner.js"
+      - ".github/workflows/autonomous-agent-validation.yml"
+  pull_request:
+    paths:
+      - "api/ai-chat.js"
+      - "lib/autonomous-agent.js"
+      - "lib/command-runner.js"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check backend JavaScript syntax
+        run: |
+          node --check api/ai-chat.js
+          node --check lib/autonomous-agent.js
+          node --check lib/command-runner.js
