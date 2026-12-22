@@ -3,6 +3,7 @@ import { buildMessagingActionPlan } from "../lib/messaging-agent.js";
 import { handleAgentMemoryAction } from "../lib/agent-memory.js";
 import { handleAgentScheduleAction } from "../lib/agent-scheduler.js";
 import { runCommandRunner } from "../lib/command-runner.js";
+import { runAutonomousAgent } from "../lib/autonomous-agent.js";
 import { createClient } from "@supabase/supabase-js";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { Composio } from "@composio/core";
@@ -881,6 +882,10 @@ export default async function handler(req, res) {
   if (agentAction === "subagents_run") return handleSubagentsRun(req, res, authClient, auth.user);
   if (agentAction === "orchestrate") {
     const result = await runAgentOrchestration(authClient, auth.user, req.body || {});
+    return send(res, result.status, result.body);
+  }
+  if (agentAction === "auto_agent") {
+    const result = await runAutonomousAgent(authClient, auth.user, req.body || {});
     return send(res, result.status, result.body);
   }
   if (agentAction === "command_run") {
