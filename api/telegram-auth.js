@@ -65,13 +65,13 @@ function safeTelegramError(error) {
   return "Telegram haikukubali ombi hilo. Hakikisha mtandao na credentials ni sahihi, kisha ujaribu tena.";
 }
 
-async function getAdminClient(req) {
+async function getAuthenticatedClient(req) {
   const authorization = req.headers.authorization || "";
-  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  const match = /^Bearer\\s+(.+)$/i.exec(authorization);
   if (!match) return { error: "Sign in required", status: 401 };
 
-  const url = process.env.VITE_SUPABASE_URL;
-  const key = process.env.VITE_SUPABASE_ANON_KEY;
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!url || !key) return { error: "Supabase server configuration is missing", status: 503 };
 
   const accessToken = match[1];
@@ -81,21 +81,68 @@ async function getAdminClient(req) {
   });
   const { data, error } = await client.auth.getUser(accessToken);
   if (error || !data.user) return { error: "Session is invalid or expired", status: 401 };
-  if (data.user.app_metadata?.role !== "admin") return { error: "Admin access required", status: 403 };
-  return { client, user: data.user };
+  return {
+    client,
+    user: data.user,
+    isAdmin: data.user.app_metadata?.role === "admin",
+  };
 }
 
-async function readSettings(db) {
-  const { data, error } = await db.from("hub_telegram_settings").select("*").eq("id", 1).maybeSingle();
+function serviceClient() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("Supabase service configuration is missing");
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
+async function createAccountStore(auth) {
+  if (auth.isAdmin) {
+    return { db: auth.client, table: "hub_telegram_settings", key: "id", value: 1, isAdmin: true };
+  }
+
+  const db = serviceClient();
+  let { data, error } = await db.from("ai_telegram_linked_accounts")
+    .select("*").eq("owner_id", auth.user.id).maybeSingle();
+  if (error) throw new Error("Telegram personal account storage is unavailable");
+  if (!data) {
+    const defaultsResult = await db.from("hub_telegram_settings")
+      .select("api_id_enc,api_hash_enc,proxy_enabled,proxy_host,proxy_port,proxy_secret_enc")
+      .eq("id", 1).maybeSingle();
+    if (defaultsResult.error) throw new Error("Telegram app credentials are unavailable");
+    const defaults = defaultsResult.data || {};
+    const initial = {
+      owner_id: auth.user.id,
+      api_id_enc: defaults.api_id_enc || null,
+      api_hash_enc: defaults.api_hash_enc || null,
+      proxy_enabled: defaults.proxy_enabled === true,
+      proxy_host: defaults.proxy_host || null,
+      proxy_port: defaults.proxy_port || null,
+      proxy_secret_enc: defaults.proxy_secret_enc || null,
+      status: defaults.api_id_enc && defaults.api_hash_enc ? "credentials_saved" : "not_configured",
+      updated_at: new Date().toISOString(),
+    };
+    const created = await db.from("ai_telegram_linked_accounts")
+      .upsert(initial, { onConflict: "owner_id" }).select("*").single();
+    if (created.error || !created.data) throw new Error("Telegram personal account could not be initialized");
+    data = created.data;
+  }
+  return { db, table: "ai_telegram_linked_accounts", key: "owner_id", value: auth.user.id, isAdmin: false };
+}
+
+async function readSettings(store) {
+  const { data, error } = await store.db.from(store.table)
+    .select("*").eq(store.key, store.value).maybeSingle();
   if (error) throw new Error("Telegram settings are unavailable");
   return data;
 }
 
-async function updateSettings(db, values) {
-  const { error } = await db.from("hub_telegram_settings").update({
+async function updateSettings(store, values) {
+  const { error } = await store.db.from(store.table).update({
     ...values,
     updated_at: new Date().toISOString(),
-  }).eq("id", 1);
+  }).eq(store.key, store.value);
   if (error) throw new Error("Telegram settings could not be saved");
 }
 
@@ -129,7 +176,7 @@ async function handler(req, res) {
     return reply(res, 405, { error: "Method not allowed" });
   }
 
-  const auth = await getAdminClient(req);
+  const auth = await getAuthenticatedClient(req);
   if (auth.error) return reply(res, auth.status, { error: auth.error });
 
   const earlyBody = req.body && typeof req.body === "object" ? req.body : {};
@@ -143,15 +190,110 @@ async function handler(req, res) {
     return reply(res, status, result);
   }
 
+  let store;
   let row;
   try {
-    row = await readSettings(auth.client);
+    store = await createAccountStore(auth);
+    row = await readSettings(store);
   } catch {
     return reply(res, 503, { error: "Telegram settings hazipatikani kwa sasa." });
   }
 
 
+  if (req.method === "GET" && String(req.query?.view || "") === "connections") {
+
+
+
+    try {
+
+
+
+      const db = serviceClient();
+
+
+
+      const { data: whatsapp, error: whatsappError } = await db.from("whatsapp_linked_devices")
+
+
+
+        .select("status,phone_mask,last_connected_at").eq("owner_id", auth.user.id).maybeSingle();
+
+
+
+      if (whatsappError) throw whatsappError;
+
+
+
+      return reply(res, 200, {
+
+
+
+        telegram: {
+
+
+
+          connected: row?.status === "connected" && Boolean(row?.session_enc),
+
+
+
+          status: row?.status || "not_configured",
+
+
+
+          configured: Boolean(row?.api_id_enc && row?.api_hash_enc),
+
+
+
+        },
+
+
+
+        whatsapp: {
+
+
+
+          connected: whatsapp?.status === "connected",
+
+
+
+          status: whatsapp?.status || "disconnected",
+
+
+
+          phoneMask: whatsapp?.phone_mask || null,
+
+
+
+        },
+
+
+
+      });
+
+
+
+    } catch {
+
+
+
+      return reply(res, 503, { error: "Connector status hazipatikani kwa sasa." });
+
+
+
+    }
+
+
+
+  }
+
+
+
+
   if (req.method === "GET" && String(req.query?.view || "") === "analytics") {
+
+
+
+    if (!auth.isAdmin) return reply(res, 403, { error: "Admin access required" });
     const url = process.env.VITE_SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !serviceKey) return reply(res, 503, { error: "Supabase server configuration is missing" });
@@ -371,7 +513,7 @@ async function handler(req, res) {
         if (typeof values.about === "string") params.about = values.about.trim().slice(0, 70);
         if (!Object.keys(params).length) return reply(res, 400, { error: "Weka jina, ukoo au bio mpya." });
         const updated = await client.updateProfile(params);
-        await updateSettings(auth.client, {
+        await updateSettings(store, {
           telegram_username: updated?.username || row.telegram_username || null,
           telegram_display_name: [updated?.firstName, updated?.lastName].filter(Boolean).join(" ") || null,
           updated_by: auth.user.id,
@@ -391,7 +533,7 @@ async function handler(req, res) {
           return reply(res, 400, { error: "Telegram username iwe herufi 5 hadi 32, ianze na herufi na itumie a-z, 0-9 au underscore." });
         }
         const updated = await client.updateUsername(username);
-        await updateSettings(auth.client, {
+        await updateSettings(store, {
           telegram_username: updated?.username || username,
           updated_by: auth.user.id,
         });
@@ -498,7 +640,7 @@ async function handler(req, res) {
       return reply(res, 400, { error: "Weka host, port na secret ya MTProxy kabla ya kuiwasha." });
     }
     try {
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         proxy_enabled: enabled,
         proxy_host: host || null,
         proxy_port: port,
@@ -540,6 +682,7 @@ async function handler(req, res) {
   }
 
   if (action === "saveCredentials") {
+    if (!auth.isAdmin) return reply(res, 403, { error: "Telegram API credentials are managed in ETUZA HUB." });
     const apiId = Number(body.apiId);
     const apiHash = String(body.apiHash || "").trim();
     if (!Number.isSafeInteger(apiId) || apiId <= 0 || !/^[a-f0-9]{32}$/i.test(apiHash)) {
@@ -586,7 +729,7 @@ async function handler(req, res) {
         return reply(res, 409, { error: "Telegram imeomba uthibitisho wa email kwa login hii. Kwa sasa tumia namba/session iliyowahi kuidhinishwa au jaribu baadaye." });
       }
       const session = client.session.save();
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         phone_enc: encrypt(phone),
         phone_code_hash_enc: encrypt(result.phoneCodeHash),
         session_enc: encrypt(session),
@@ -643,7 +786,7 @@ async function handler(req, res) {
           return reply(res, 409, { error: "Namba hii haijaingia kwenye akaunti iliyopo. ETUZA HUB haitafungua akaunti mpya ya Telegram." });
         }
         const user = result?.user || await client.getMe();
-        await updateSettings(auth.client, {
+        await updateSettings(store, {
           session_enc: encrypt(client.session.save()),
           status: "connected",
           phone_code_hash_enc: null,
@@ -663,7 +806,7 @@ async function handler(req, res) {
       } catch (error) {
         const errorName = String(error?.errorMessage || error?.message || "");
         if (/SESSION_PASSWORD_NEEDED/i.test(errorName)) {
-          await updateSettings(auth.client, {
+          await updateSettings(store, {
             session_enc: encrypt(client.session.save()),
             status: "password_required",
             code_attempts: 0,
@@ -671,7 +814,7 @@ async function handler(req, res) {
           });
           return reply(res, 200, { ok: true, status: "password_required", needsPassword: true });
         }
-        await updateSettings(auth.client, { code_attempts: Number(row.code_attempts || 0) + 1 });
+        await updateSettings(store, { code_attempts: Number(row.code_attempts || 0) + 1 });
         return reply(res, 400, { error: safeTelegramError(error) });
       }
     } catch (error) {
@@ -699,7 +842,7 @@ async function handler(req, res) {
         onError: async () => true,
       });
       const me = user || await client.getMe();
-      await updateSettings(auth.client, {
+      await updateSettings(store, {
         session_enc: encrypt(client.session.save()),
         status: "connected",
         phone_code_hash_enc: null,
@@ -852,7 +995,7 @@ async function handler(req, res) {
         try { await client.disconnect(); } catch { /* ignore disconnected transport */ }
       }
     }
-    await updateSettings(auth.client, {
+    await updateSettings(store, {
       phone_enc: null,
       phone_code_hash_enc: null,
       session_enc: null,
@@ -980,7 +1123,7 @@ server.on("upgrade", async (req, socket, head) => {
   }
 
   try {
-    const auth = await getAdminClient(req);
+    const auth = await getAuthenticatedClient(req);
     if (auth.error) {
       rejectUpgrade(socket, auth.status || 401, auth.error);
       return;
