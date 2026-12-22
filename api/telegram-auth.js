@@ -49,8 +49,19 @@ function maskPhone(phone) {
   return value.length > 6 ? value.slice(0, 4) + "••••" + value.slice(-3) : "••••";
 }
 
+function withTimeout(promise, milliseconds, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(label)), milliseconds);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function safeTelegramError(error) {
   const value = String(error?.errorMessage || error?.message || "");
+  if (/TELEGRAM_REQUEST_TIMEOUT/i.test(value)) return "Telegram imechelewa kujibu. Angalia internet au MTProxy, kisha jaribu tena.";
   if (/API_ID_INVALID|API_ID_PUBLISHED_FLOOD/i.test(value)) return "Telegram API ID/HASH si sahihi au imezuiwa.";
   if (/PHONE_NUMBER_INVALID/i.test(value)) return "Namba ya simu si sahihi. Tumia muundo wa kimataifa, mfano +2557XXXXXXXX.";
   if (/PHONE_NUMBER_BANNED/i.test(value)) return "Telegram imezuia namba hii kutumia login ya API.";
@@ -721,8 +732,8 @@ async function handler(req, res) {
     try {
       const credentials = await loadCredentials(row);
       client = makeClient(credentials.apiId, credentials.apiHash, "", row);
-      await client.connect();
-      const result = await client.sendCode(credentials, phone);
+      await withTimeout(client.connect(), 10000, "TELEGRAM_REQUEST_TIMEOUT");
+      const result = await withTimeout(client.sendCode(credentials, phone), 15000, "TELEGRAM_REQUEST_TIMEOUT");
       if (result.emailRequired || result.emailCodeSent) {
         return reply(res, 409, { error: "Telegram imeomba uthibitisho wa email kwa login hii. Kwa sasa tumia namba/session iliyowahi kuidhinishwa au jaribu baadaye." });
       }
