@@ -31,7 +31,7 @@ The server_profiles table also needs an integer ssh_port column (default 22). It
 - Admin access is checked from Supabase auth app_metadata.role = admin. Database RLS remains the final authorization layer.
 - Never put a Supabase service-role/secret key in a VITE_ variable.
 - SSH passwords and Slipstream SOCKS5 passwords are encrypted in the Vercel server API using AES-256-GCM before being stored in `server_profiles`. The encryption key is the server-only `SSH_SECRET_ENCRYPTION_KEY`; never prefix it with `VITE_` and never expose it to browsers. Admins may save or rotate secrets; leaving a field blank while editing keeps the current value.
-- Profile records contain non-secret server settings and usernames/ports only; password and UUID secrets remain encrypted at rest.
+- Profile records contain non-secret server settings and usernames/ports only; password secrets remain encrypted at rest.
 
 
 ## VPN app API
