@@ -48,7 +48,7 @@ type VpnSession = {
 };
 type UsageRow = { bytes_up: number | null; bytes_down: number | null };
 type AccessSettings = { id: number; enabled: boolean; grace_seconds: number; updated_at: string; updated_by: string | null };
-type AccessCodeRow = { id: string; server_profile_id: string | null; duration_seconds: number; redeem_by: string; access_expires_at: string | null; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
+type AccessCodeRow = { id: string; server_profile_id: string | null; duration_seconds: number; redeem_by: string; validity_mode: "duration" | "custom" | "permanent"; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
 type ProfileForm = {
   name: string;
   tunnel_type: string;
@@ -181,7 +181,7 @@ export default function App() {
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
-      supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,access_expires_at,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
+      supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,validity_mode,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
     ]);
     if (profileResult.error || usageResult.error || sessionResult.error) {
       const firstError = profileResult.error || usageResult.error || sessionResult.error;
@@ -495,13 +495,15 @@ export default function App() {
       if (isCustomExpiry && customExpiryDate!.getTime() > Date.now() + 30 * 24 * 60 * 60 * 1000) {
         throw new Error("Custom expiry haiwezi kuzidi siku 30.");
       }
-      const redeemBy = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const redeemBy = isCustomExpiry
+        ? customExpiryDate!.toISOString()
+        : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const { error } = await supabase.from("vpn_access_codes").insert({
         code_hash: codeHash,
         server_profile_id: codeServerId,
-        duration_seconds: isCustomExpiry ? Math.max(60, Math.ceil((customExpiryDate!.getTime() - Date.now()) / 1000)) : Number(codeDuration),
+        duration_seconds: isCustomExpiry ? 60 : Number(codeDuration),
+        validity_mode: isCustomExpiry ? "custom" : "duration",
         redeem_by: redeemBy,
-        access_expires_at: customExpiryDate?.toISOString() ?? null,
         created_by: user.id,
       });
       if (error) throw error;
@@ -699,7 +701,7 @@ export default function App() {
                     const serverName = profiles.find((profile) => profile.id === code.server_profile_id)?.name || "Unknown server";
                     const minutes = code.duration_seconds / 60;
                     const hours = code.duration_seconds / 3600;
-                    const durationLabel = code.access_expires_at ? "Custom expiry " + dateLabel(code.access_expires_at) : minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
+                    const durationLabel = code.validity_mode === "custom" ? "Custom expiry " + dateLabel(code.redeem_by) : minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
                     return <div className="access-code-row" key={code.id}>
                       <div><b>{serverName} · {durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
                       <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke code</button>}{state === "Used" && <button className="danger-btn small" onClick={() => void revokeDeviceAccess(code.id)}>Revoke device</button>}</div>
