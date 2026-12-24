@@ -438,13 +438,14 @@ export default async function handler(req, res) {
   }
   const profileId = String(req.method === "GET" ? req.query.profileId || "" : req.body?.profileId || "");
   const secretTypeValue = req.method === "GET" ? req.query.secretType : req.body?.secretType;
-  const secretType = ["slipstream_socks", "vless_uuid"].includes(secretTypeValue) ? secretTypeValue : "ssh";
+  if (secretTypeValue && !["ssh", "slipstream_socks"].includes(secretTypeValue)) {
+    return reply(res, 400, { error: "Unsupported secret type" });
+  }
+  const secretType = secretTypeValue === "slipstream_socks" ? "slipstream_socks" : "ssh";
   const secretColumn = secretType === "slipstream_socks"
     ? "slipstream_socks_password_enc"
-    : secretType === "vless_uuid"
-      ? "vless_uuid_enc"
-      : "ssh_password_enc";
-  const secretLabel = secretType === "slipstream_socks" ? "SOCKS5" : secretType === "vless_uuid" ? "VLESS UUID" : "SSH";
+    : "ssh_password_enc";
+  const secretLabel = secretType === "slipstream_socks" ? "SOCKS5" : "SSH";
 
   if (!profileId || profileId.length > 100) return reply(res, 400, { error: "Valid profileId is required" });
 
