@@ -488,7 +488,7 @@ export default function App() {
       if (!codeServerId) throw new Error("Chagua server ambayo code hii itafungua.");
       if (!selectedCodeServer?.access_code_required) throw new Error("Washa Access Code Gate ya server hii kwanza.");
       const isCustomExpiry = codeDuration === "custom";
-      const customExpiryDate = isCustomExpiry ? new Date(customCodeExpiry) : null;
+      const customExpiryDate = isCustomExpiry && customCodeExpiry ? new Date(`${customCodeExpiry}:00+03:00`) : null;
       if (isCustomExpiry && (!customCodeExpiry || !customExpiryDate || Number.isNaN(customExpiryDate.getTime()) || customExpiryDate.getTime() <= Date.now() + 60_000)) {
         throw new Error("Chagua tarehe na muda wa mwisho ulio mbele kwa zaidi ya dakika moja.");
       }
@@ -687,7 +687,7 @@ export default function App() {
                     </select>
                   </label>
                   {codeDuration === "custom" && <label className="access-field">Custom expiry date &amp; time (Tanzania time)
-                    <input type="datetime-local" value={customCodeExpiry} min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)} max={new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16)} onChange={(e) => setCustomCodeExpiry(e.target.value)} />
+                    <input type="datetime-local" value={customCodeExpiry} onChange={(e) => setCustomCodeExpiry(e.target.value)} />
                     <small className="muted">Access itaisha kwenye tarehe na muda huu hata kama code itatumika kabla yake. Kiwango cha juu ni siku 30.</small>
                   </label>}
                   {!selectedCodeServer?.access_code_required && <small className="muted">Washa gate ya server uliyochagua kwanza ili uweze kutengeneza code.</small>}
