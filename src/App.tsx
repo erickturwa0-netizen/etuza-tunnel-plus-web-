@@ -48,7 +48,7 @@ type VpnSession = {
 };
 type UsageRow = { bytes_up: number | null; bytes_down: number | null };
 type AccessSettings = { id: number; enabled: boolean; grace_seconds: number; updated_at: string; updated_by: string | null };
-type AccessCodeRow = { id: string; server_profile_id: string | null; duration_seconds: number; redeem_by: string; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
+type AccessCodeRow = { id: string; server_profile_id: string | null; duration_seconds: number; redeem_by: string; access_expires_at: string | null; used_at: string | null; used_device_id: string | null; revoked_at: string | null; created_at: string };
 type ProfileForm = {
   name: string;
   tunnel_type: string;
@@ -152,6 +152,7 @@ export default function App() {
   const [accessSettings, setAccessSettings] = useState<AccessSettings>({ id: 1, enabled: false, grace_seconds: 60, updated_at: "", updated_by: null });
   const [accessCodes, setAccessCodes] = useState<AccessCodeRow[]>([]);
   const [codeDuration, setCodeDuration] = useState("3600");
+  const [customCodeExpiry, setCustomCodeExpiry] = useState("");
   const [selectedAccessServerId, setSelectedAccessServerId] = useState("");
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [accessBusy, setAccessBusy] = useState(false);
@@ -180,7 +181,7 @@ export default function App() {
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
-      supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
+      supabase.from("vpn_access_codes").select("id,server_profile_id,duration_seconds,redeem_by,access_expires_at,used_at,used_device_id,revoked_at,created_at").order("created_at", { ascending: false }).limit(10),
     ]);
     if (profileResult.error || usageResult.error || sessionResult.error) {
       const firstError = profileResult.error || usageResult.error || sessionResult.error;
@@ -486,12 +487,21 @@ export default function App() {
       const codeServerId = selectedCodeServer?.id;
       if (!codeServerId) throw new Error("Chagua server ambayo code hii itafungua.");
       if (!selectedCodeServer?.access_code_required) throw new Error("Washa Access Code Gate ya server hii kwanza.");
+      const isCustomExpiry = codeDuration === "custom";
+      const customExpiryDate = isCustomExpiry ? new Date(customCodeExpiry) : null;
+      if (isCustomExpiry && (!customCodeExpiry || !customExpiryDate || Number.isNaN(customExpiryDate.getTime()) || customExpiryDate.getTime() <= Date.now() + 60_000)) {
+        throw new Error("Chagua tarehe na muda wa mwisho ulio mbele kwa zaidi ya dakika moja.");
+      }
+      if (isCustomExpiry && customExpiryDate!.getTime() > Date.now() + 30 * 24 * 60 * 60 * 1000) {
+        throw new Error("Custom expiry haiwezi kuzidi siku 30.");
+      }
       const redeemBy = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const { error } = await supabase.from("vpn_access_codes").insert({
         code_hash: codeHash,
         server_profile_id: codeServerId,
-        duration_seconds: Number(codeDuration),
+        duration_seconds: isCustomExpiry ? Math.max(60, Math.ceil((customExpiryDate!.getTime() - Date.now()) / 1000)) : Number(codeDuration),
         redeem_by: redeemBy,
+        access_expires_at: customExpiryDate?.toISOString() ?? null,
         created_by: user.id,
       });
       if (error) throw error;
@@ -671,9 +681,13 @@ export default function App() {
                   </label>
                   <label className="access-field">Access duration
                     <select value={codeDuration} onChange={(e) => setCodeDuration(e.target.value)}>
-                      <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">WEEK</option><option value="302400">SIKU TATU + MASAA 12</option><option value="2592000">MWEZI</option>
+                      <option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">WEEK</option><option value="302400">SIKU TATU + MASAA 12</option><option value="2592000">MWEZI</option><option value="custom">Custom date &amp; time</option>
                     </select>
                   </label>
+                  {codeDuration === "custom" && <label className="access-field">Custom expiry date &amp; time (Tanzania time)
+                    <input type="datetime-local" value={customCodeExpiry} min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)} max={new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16)} onChange={(e) => setCustomCodeExpiry(e.target.value)} />
+                    <small className="muted">Access itaisha kwenye tarehe na muda huu hata kama code itatumika kabla yake. Kiwango cha juu ni siku 30.</small>
+                  </label>}
                   {!selectedCodeServer?.access_code_required && <small className="muted">Washa gate ya server uliyochagua kwanza ili uweze kutengeneza code.</small>}
                   <button className="primary-btn" onClick={() => void createAccessCode()} disabled={accessBusy || !selectedCodeServer?.access_code_required}><Icon name="plus" /> {accessBusy ? "Generating…" : "Generate code"}</button>
                   {generatedCode && <div className="generated-code"><span>NEW CODE — COPY IT NOW</span><strong>{generatedCode}</strong><button className="secondary-btn small" onClick={() => void copyGeneratedCode()}><Icon name="check" /> Copy code</button><small>Code itaweza kutumika mara moja tu kwa server uliyochagua. Baada ya redemption haitatumika tena.</small></div>}
@@ -685,7 +699,7 @@ export default function App() {
                     const serverName = profiles.find((profile) => profile.id === code.server_profile_id)?.name || "Unknown server";
                     const minutes = code.duration_seconds / 60;
                     const hours = code.duration_seconds / 3600;
-                    const durationLabel = minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
+                    const durationLabel = code.access_expires_at ? "Custom expiry " + dateLabel(code.access_expires_at) : minutes < 60 ? minutes + " minute access" : hours >= 24 ? (hours / 24) + " day access" : hours + " hour access";
                     return <div className="access-code-row" key={code.id}>
                       <div><b>{serverName} · {durationLabel}</b><span>Created {dateLabel(code.created_at)} · Redeem by {dateLabel(code.redeem_by)}</span>{code.used_device_id && <small>Bound device: {code.used_device_id}</small>}</div>
                       <div className="access-code-state"><span className={"pill " + (state === "Ready" ? "enabled" : "disabled")}>{state}</span>{state === "Ready" && <button className="danger-btn small" onClick={() => void revokeAccessCode(code.id)}>Revoke code</button>}{state === "Used" && <button className="danger-btn small" onClick={() => void revokeDeviceAccess(code.id)}>Revoke device</button>}</div>
