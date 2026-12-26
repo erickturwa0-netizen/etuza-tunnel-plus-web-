@@ -4,7 +4,7 @@ import { runChatTool, chatToolNames } from "../lib/chat-tools.js";
 
 test("native chat tool catalog exposes web, GitHub, API and network tools", () => {
   assert.deepEqual(chatToolNames, [
-    "web_search", "github_search", "fetch_webpage", "api_get", "dns_lookup", "port_scan",
+    "web_search", "github_search", "fetch_webpage", "firecrawl_scrape", "crawl_website", "playwright_scrape", "api_get", "dns_lookup", "port_scan",
   ]);
 });
 
