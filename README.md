@@ -97,10 +97,23 @@ The authenticated ETUZA AI chat agent can select these server-side tools automat
 
 - `firecrawl_scrape` — Firecrawl v2 clean Markdown extraction. `FIRECRAWL_API_KEY` is optional for the limited keyless scrape endpoint; set it as a server-only Vercel environment variable for the account's higher limits.
 - `crawl_website` — Crawlee CheerioCrawler for a bounded same-domain crawl (maximum 8 pages), with robots.txt support and public-host validation.
-- `playwright_scrape` — Playwright over a remote Chrome DevTools Protocol browser. Configure `PLAYWRIGHT_CDP_URL` as a server-only Vercel environment variable to enable it. If it is absent, the chat agent can use the Android Browser Agent for interactive browser tasks.
+- `playwright_scrape` — Playwright over a remote Chrome DevTools Protocol browser. It prefers **Obscura** when `OBSCURA_CDP_URL` and `OBSCURA_CDP_TOKEN` are configured as server-only Vercel environment variables. Obscura is a Rust/V8 browser engine with a CDP endpoint; Playwright connects to it using an authenticated Bearer header. If Obscura is not configured, the existing `PLAYWRIGHT_CDP_URL` or `BROWSERLESS_WS_ENDPOINT` remains the fallback.
 - `web_search`, `github_search`, and `fetch_webpage` remain available for search and direct page reading.
 
-The crawler and browser tools are read-only. They reject private/internal destinations and do not submit forms, send messages, publish content, or change account settings. Do not expose Firecrawl or browser endpoint credentials to the Android app.
+### Connect Obscura
+
+1. Run Obscura on a trusted Linux server or Docker host. For Docker, generate a strong token (at least 32 bytes) and keep the CDP port bound to loopback behind a TLS WebSocket reverse proxy:
+   ```sh
+   export OBSCURA_CDP_TOKEN="$(openssl rand -hex 32)"
+   docker run -d --name obscura -p 127.0.0.1:9222:9222 \\
+     -e OBSCURA_CDP_TOKEN h4ckf0r0day/obscura
+   ```
+2. Configure these **server-only** Vercel environment variables:
+   - `OBSCURA_CDP_URL=wss://your-browser-host.example`
+   - `OBSCURA_CDP_TOKEN=<the same token used by Obscura>`
+3. Redeploy the Vercel project. The next ETUZA AI `playwright_scrape` call will use Obscura automatically. No Obscura token or CDP URL is sent to the Android APK.
+
+The Android app's existing Browser Agent remains responsible for interactive navigation, clicking, typing and scrolling, with its existing safeguards. Obscura powers the server-side JavaScript-rendered page-reading path; that backend scrape tool is read-only. Both paths block private/internal page destinations and do not submit forms, send messages, publish content, or change account settings. Never expose the Obscura token or browser endpoint credentials to the Android app or public frontend.
 
 ## Personal messaging connector sessions
 
