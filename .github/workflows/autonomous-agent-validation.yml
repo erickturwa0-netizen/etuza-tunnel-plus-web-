@@ -9,7 +9,9 @@ on:
       - "lib/command-runner.js"
       - "lib/agent-orchestrator.js"
       - "lib/chat-tools.js"
+      - "lib/obscura-config.js"
       - "test/chat-tools.test.mjs"
+      - "test/obscura-config.test.mjs"
       - ".github/workflows/autonomous-agent-validation.yml"
   pull_request:
     paths:
@@ -18,7 +20,9 @@ on:
       - "lib/command-runner.js"
       - "lib/agent-orchestrator.js"
       - "lib/chat-tools.js"
+      - "lib/obscura-config.js"
       - "test/chat-tools.test.mjs"
+      - "test/obscura-config.test.mjs"
       - ".github/workflows/autonomous-agent-validation.yml"
 
 jobs:
@@ -29,6 +33,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install backend dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
       - name: Check backend JavaScript syntax
         run: |
           node --check api/ai-chat.js
@@ -36,4 +42,6 @@ jobs:
           node --check lib/command-runner.js
           node --check lib/agent-orchestrator.js
           node --check lib/chat-tools.js
+          node --check lib/obscura-config.js
           node --test test/chat-tools.test.mjs
+          node --test test/obscura-config.test.mjs
