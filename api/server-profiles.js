@@ -46,7 +46,7 @@ export default async function handler(req, res) {
   // This endpoint deliberately returns enabled profiles to VPN clients.
   const { data, error } = await client
     .from("server_profiles")
-    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
+    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,ssh_host_fingerprint,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
     .in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"])
     .order("sort_order", { ascending: true });
@@ -62,6 +62,7 @@ export default async function handler(req, res) {
       ssh_port: profile.ssh_port || 22,
       domain: profile.domain,
       public_key: profile.public_key,
+      ssh_host_fingerprint: profile.ssh_host_fingerprint || null,
       dns_transport: profile.dns_transport,
       dns_resolver: profile.dns_resolver,
       ssh_username: profile.ssh_username,
