@@ -16,7 +16,6 @@ type Profile = {
   ssh_port: number;
   domain: string | null;
   public_key: string | null;
-  ssh_host_fingerprint: string | null;
   dns_transport: string;
   dns_resolver: string;
   ssh_username: string | null;
@@ -58,7 +57,6 @@ type ProfileForm = {
   ssh_port: string;
   domain: string;
   public_key: string;
-  ssh_host_fingerprint: string;
   dns_transport: string;
   dns_resolver: string;
   ssh_username: string;
@@ -81,7 +79,6 @@ const blankForm: ProfileForm = {
   ssh_port: "22",
   domain: "",
   public_key: "",
-  ssh_host_fingerprint: "",
   dns_transport: "udp",
   dns_resolver: "8.8.8.8:53",
   ssh_username: "",
@@ -180,7 +177,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,ssh_host_fingerprint,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"]).order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"]).order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -291,7 +288,6 @@ export default function App() {
       ssh_port: String(profile.ssh_port || 22),
       domain: profile.domain || "",
       public_key: profile.public_key || "",
-      ssh_host_fingerprint: profile.ssh_host_fingerprint || "",
       dns_transport: "udp",
       dns_resolver: profile.dns_resolver || "8.8.8.8:53",
       ssh_username: profile.ssh_username || "",
@@ -340,11 +336,6 @@ export default function App() {
       setErrorText("Chagua congestion control inayoungwa mkono.");
       return;
     }
-    const fingerprint = form.ssh_host_fingerprint.trim();
-    if (fingerprint && !/^SHA256:[A-Za-z0-9+/]{43}=?$/.test(fingerprint)) {
-      setErrorText("SSH host fingerprint lazima iwe SHA256:... (OpenSSH SHA-256 format).");
-      return;
-    }
     setBusy(true);
     setErrorText("");
     const payload = {
@@ -355,7 +346,6 @@ export default function App() {
       ssh_port: useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
       domain: form.domain.trim() || null,
       public_key: form.public_key.trim() || null,
-      ssh_host_fingerprint: form.ssh_host_fingerprint.trim() || null,
       dns_transport: "udp",
       dns_resolver: form.dns_resolver.trim(),
       ssh_username: useSlipstreamSocks ? null : form.ssh_username.trim() || null,
@@ -749,8 +739,6 @@ export default function App() {
                 <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>
                 {!(form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks") && <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>}
                 <label className="wide">{form.tunnel_type === "slipstream_ssh" ? "Slipstream tunnel domain" : "DNSTT tunnel domain"}<input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="tunnel.example.com" /></label>
-                <label className="wide">Verified SSH host-key fingerprint (SHA256)<input value={form.ssh_host_fingerprint} onChange={(e) => setForm({ ...form, ssh_host_fingerprint: e.target.value.trim() })} placeholder="SHA256:paste-the-server-host-key-fingerprint" autoCapitalize="none" /></label>
-                <small className="wide">SSH connection will be refused until this fingerprint is verified and matches the SSH server host key. Use the fingerprint recorded by the server inspection/known-hosts process; do not guess it.</small>
                 {form.tunnel_type === "dnstt_ssh" && <label className="wide">DNSTT Public Key<input value={form.public_key} onChange={(e) => setForm({ ...form, public_key: e.target.value })} placeholder="Paste the DNSTT server public key" required /></label>}
                 <label>DNS transport<select value="udp" disabled><option value="udp">{form.tunnel_type === "slipstream_ssh" ? "QUIC over DNS / UDP" : "UDP (supported)"}</option></select></label>
                 <label>DNS resolver<input value={form.dns_resolver} onChange={(e) => setForm({ ...form, dns_resolver: e.target.value })} placeholder="8.8.8.8:53" /></label>
