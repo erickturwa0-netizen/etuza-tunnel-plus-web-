@@ -775,6 +775,7 @@ export default function App() {
                 <label className="wide">Profile name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: Tanzania Premium 01" required /></label>
                 {form.engine_id === "xray" && <label className="wide">Xray JSON configuration<textarea value={form.engine_config_json} onChange={(e) => setForm({ ...form, engine_config_json: e.target.value })} rows={16} placeholder='{"inbounds":[...],"outbounds":[...]}' required /></label>}
                 <label className="wide">Engine<select value={form.engine_id} onChange={(e) => setForm({ ...form, engine_id: e.target.value, tunnel_type: e.target.value === "dnstt" ? "dnstt_ssh" : e.target.value === "slipstream" ? "slipstream_ssh" : "engine_custom", host: e.target.value === "xray" ? "xray-profile" : form.host, port: e.target.value === "xray" ? "443" : form.port, ssh_port: e.target.value === "xray" ? "22" : form.ssh_port, authoritative_mode: e.target.value === "slipstream" ? false : true })}><option value="dnstt">DNSTT + SSH</option><option value="slipstream">Slipstream + SSH</option><option value="xray">Xray Core (JSON)</option></select></label>
+                {form.engine_id !== "xray" && <>
                 <label className="wide">Server / Host<input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="server.example.com or IP address" required /></label>
                 <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>
                 {!(form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks") && <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>}
@@ -799,15 +800,16 @@ export default function App() {
                   {editing && <label className="toggle-row wide"><span><b>Clear saved SOCKS5 password</b><small>Remove the encrypted password and use a no-auth SOCKS5 proxy.</small></span><input type="checkbox" checked={clearSlipstreamSocksPassword} onChange={(e) => setClearSlipstreamSocksPassword(e.target.checked)} /></label>}
                   <small className="wide">The SOCKS5 server must be reachable through the raw Slipstream QUIC stream. Credentials are encrypted before they enter the database.</small>
                 </>}
+                </>}
               </div>
-                            <div className="security-note"><Icon name="lock" /><span><b>Encrypted credential storage.</b> Password za SSH na SOCKS5 zinasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Ukihariri profile, acha sehemu ya password wazi ili kubakiza password iliyopo.</span></div>
-              <div className="toggle-grid">
+                            {form.engine_id !== "xray" && <div className="security-note"><Icon name="lock" /><span><b>Encrypted credential storage.</b> Password za SSH na SOCKS5 zinasimbwa kwa AES-256-GCM kwenye server kabla ya kuhifadhiwa. Ukihariri profile, acha sehemu ya password wazi ili kubakiza password iliyopo.</span></div>}
+              {form.engine_id !== "xray" && <div className="toggle-grid">
                 <label className="toggle-row"><span><b>{form.tunnel_type === "slipstream_ssh" ? "Authoritative Mode" : "Authoritative mode"}</b><small>{form.tunnel_type === "slipstream_ssh" ? "Use authoritative DNS resolution (--authoritative)" : "Enable authoritative DNS mode"}</small></span><input type="checkbox" checked={form.authoritative_mode} onChange={(e) => setForm({ ...form, authoritative_mode: e.target.checked })} /></label>
                 {form.tunnel_type === "slipstream_ssh" && <label className="toggle-row"><span><b>GSO (Generic Segmentation Offload)</b><small>Experimental: current bundled Slipstream engine does not implement GSO yet.</small></span><input type="checkbox" checked={form.slipstream_gso} onChange={(e) => setForm({ ...form, slipstream_gso: e.target.checked })} /></label>}
                 <label className="toggle-row"><span><b>Auto-tune</b><small>Allow automatic tunnel tuning</small></span><input type="checkbox" checked={form.auto_tune} onChange={(e) => setForm({ ...form, auto_tune: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Profile enabled</b><small>Make profile visible to authenticated apps</small></span><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /></label>
                 <label className="toggle-row"><span><b>Require one-time access code</b><small>After 10 seconds, request a code for this server only</small></span><input type="checkbox" checked={form.access_code_required} onChange={(e) => setForm({ ...form, access_code_required: e.target.checked })} /></label>
-              </div>
+              </div>}
               <div className="modal-actions"><button type="button" className="secondary-btn" onClick={() => { setFormOpen(false); setSshPassword(""); }}>Cancel</button><button type="submit" className="primary-btn" disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Save profile"}<Icon name="check" /></button></div>
             </form>
           </div>
