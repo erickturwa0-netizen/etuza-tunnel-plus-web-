@@ -438,21 +438,25 @@ export default async function handler(req, res) {
   }
   const profileId = String(req.method === "GET" ? req.query.profileId || "" : req.body?.profileId || "");
   const secretTypeValue = req.method === "GET" ? req.query.secretType : req.body?.secretType;
-  if (secretTypeValue && !["ssh", "slipstream_socks"].includes(secretTypeValue)) {
+  if (secretTypeValue && !["ssh", "slipstream_socks", "engine_config"].includes(secretTypeValue)) {
     return reply(res, 400, { error: "Unsupported secret type" });
   }
-  const secretType = secretTypeValue === "slipstream_socks" ? "slipstream_socks" : "ssh";
+  const secretType = secretTypeValue === "slipstream_socks" ? "slipstream_socks" : secretTypeValue === "engine_config" ? "engine_config" : "ssh";
   const secretColumn = secretType === "slipstream_socks"
     ? "slipstream_socks_password_enc"
-    : "ssh_password_enc";
-  const secretLabel = secretType === "slipstream_socks" ? "SOCKS5" : "SSH";
+    : secretType === "engine_config" ? "engine_config_enc" : "ssh_password_enc";
+  const secretLabel = secretType === "slipstream_socks" ? "SOCKS5" : secretType === "engine_config" ? "engine configuration" : "SSH";
 
   if (!profileId || profileId.length > 100) return reply(res, 400, { error: "Valid profileId is required" });
 
   if (req.method === "POST") {
     if (!isAdmin) return reply(res, 403, { error: "Admin access required" });
     const password = typeof req.body?.password === "string" ? req.body.password : "";
-    if (!password || Buffer.byteLength(password, "utf8") > 4096) return reply(res, 400, { error: secretLabel + " password must be between 1 and 4096 UTF-8 bytes" });
+    if (!password || Buffer.byteLength(password, "utf8") > (secretType === "engine_config" ? 1_048_576 : 4096)) return reply(res, 400, { error: secretLabel + " must be present and within the supported size limit" });
+    if (secretType === "engine_config") {
+      try { const config = JSON.parse(password); if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("invalid"); }
+      catch { return reply(res, 400, { error: "Engine configuration must be a valid JSON object." }); }
+    }
     let encrypted;
     try {
       encrypted = encryptSecret(password);
@@ -493,7 +497,8 @@ export default async function handler(req, res) {
   if (error) return reply(res, 400, { error: "Could not read the SSH configuration" });
   if (!data || !data[secretColumn]) return reply(res, 404, { error: "No " + secretLabel + " password is saved for this profile" });
   try {
-    return reply(res, 200, { password: decryptSecret(data[secretColumn]) });
+    const decrypted = decryptSecret(data[secretColumn]);
+    return reply(res, 200, secretType === "engine_config" ? { config: JSON.parse(decrypted) } : { password: decrypted });
   } catch {
     return reply(res, 500, { error: "The stored " + secretLabel + " password could not be decrypted" });
   }
