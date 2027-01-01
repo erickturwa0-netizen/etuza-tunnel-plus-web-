@@ -359,7 +359,7 @@ export default function App() {
       auto_tune: form.auto_tune,
       enabled: form.enabled,
       access_code_required: form.access_code_required,
-      access_grace_seconds: 25,
+      access_grace_seconds: 10,
       sort_order: editing?.sort_order ?? profiles.length + 1,
       updated_at: new Date().toISOString(),
     };
@@ -452,7 +452,7 @@ export default function App() {
     setAccessBusy(true);
     setErrorText("");
     const { error } = await supabase.from("server_profiles")
-      .update({ access_code_required: enabled, access_grace_seconds: 25, updated_at: new Date().toISOString() })
+      .update({ access_code_required: enabled, access_grace_seconds: 10, updated_at: new Date().toISOString() })
       .eq("id", profileId);
     setAccessBusy(false);
     if (error) {
@@ -460,7 +460,7 @@ export default function App() {
       return;
     }
     setProfiles((current) => current.map((profile) => profile.id === profileId
-      ? { ...profile, access_code_required: enabled, access_grace_seconds: 25 }
+      ? { ...profile, access_code_required: enabled, access_grace_seconds: 10 }
       : profile));
     setNotice(enabled
       ? "Gate imewashwa kwa server hii pekee. Kifaa kitaunganishwa kwa sekunde 25 kabla ya kuombwa code."
