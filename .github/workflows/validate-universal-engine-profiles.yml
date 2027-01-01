@@ -1,0 +1,38 @@
+name: Validate universal engine profiles
+
+on:
+  push:
+    branches: [main, feature/universal-engine-config]
+    paths:
+      - "src/App.tsx"
+      - "api/server-profiles.js"
+      - "api/ssh-secret.js"
+      - "supabase/migrations/*universal_engine_profile_config.sql"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/validate-universal-engine-profiles.yml"
+  pull_request:
+    paths:
+      - "src/App.tsx"
+      - "api/server-profiles.js"
+      - "api/ssh-secret.js"
+      - "supabase/migrations/*universal_engine_profile_config.sql"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/validate-universal-engine-profiles.yml"
+
+jobs:
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Check changed API JavaScript syntax
+        run: |
+          node --check api/server-profiles.js
+          node --check api/ssh-secret.js
