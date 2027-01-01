@@ -46,7 +46,7 @@ export default async function handler(req, res) {
   // This endpoint deliberately returns enabled profiles to VPN clients.
   const { data, error } = await client
     .from("server_profiles")
-    .select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
+    .select("id,name,tunnel_type,engine_id,engine_config,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
     .in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"])
     .order("sort_order", { ascending: true });
@@ -57,6 +57,8 @@ export default async function handler(req, res) {
       id: profile.id,
       name: profile.name,
       tunnel_type: profile.tunnel_type,
+      engine_id: profile.engine_id || (profile.tunnel_type === "dnstt_ssh" ? "dnstt" : profile.tunnel_type === "slipstream_ssh" ? "slipstream" : null),
+      engine_config: profile.engine_config && typeof profile.engine_config === "object" ? profile.engine_config : {},
       host: profile.host,
       port: profile.port,
       ssh_port: profile.ssh_port || 22,
