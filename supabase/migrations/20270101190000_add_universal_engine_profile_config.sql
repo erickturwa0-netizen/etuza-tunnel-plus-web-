@@ -53,7 +53,7 @@ CREATE INDEX IF NOT EXISTS server_profiles_engine_id_enabled_idx
 COMMENT ON COLUMN public.server_profiles.engine_id IS
   'Canonical Engine Manager ID; independent of legacy tunnel_type values.';
 COMMENT ON COLUMN public.server_profiles.engine_config IS
-  'Engine-specific JSON configuration validated against the shared engine catalog schema.';
+  'Non-secret engine settings. Sensitive engine JSON must be stored in engine_config_enc.';
 
 COMMENT ON COLUMN public.server_profiles.engine_config_enc IS
   'AES-256-GCM encrypted engine-specific configuration JSON. Never store credentials in engine_config plaintext.';
