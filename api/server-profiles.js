@@ -48,7 +48,7 @@ export default async function handler(req, res) {
     .from("server_profiles")
     .select("id,name,tunnel_type,engine_id,engine_config,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,ssh_password_enc,slipstream_connection_method,slipstream_socks_username,slipstream_socks_password_enc,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order")
     .eq("enabled", true)
-    .in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"])
+    .not("engine_id", "is", null)
     .order("sort_order", { ascending: true });
 
   if (error) return reply(res, 403, { error: "Could not read enabled server profiles" });
