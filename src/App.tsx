@@ -11,6 +11,8 @@ type Profile = {
   id: string;
   name: string;
   tunnel_type: string;
+  engine_id?: string | null;
+  engine_config?: Record<string, unknown> | null;
   host: string;
   port: number;
   ssh_port: number;
@@ -52,6 +54,8 @@ type AccessCodeRow = { id: string; server_profile_id: string | null; duration_se
 type ProfileForm = {
   name: string;
   tunnel_type: string;
+  engine_id: string;
+  engine_config_json: string;
   host: string;
   port: string;
   ssh_port: string;
@@ -74,6 +78,8 @@ type ProfileForm = {
 const blankForm: ProfileForm = {
   name: "",
   tunnel_type: "dnstt_ssh",
+  engine_id: "dnstt",
+  engine_config_json: "",
   host: "",
   port: "5300",
   ssh_port: "22",
@@ -177,7 +183,7 @@ export default function App() {
     if (!supabase) return;
     setLoadingData(true);
     const [profileResult, usageResult, sessionResult, accessSettingsResult, accessCodesResult] = await Promise.all([
-      supabase.from("server_profiles").select("id,name,tunnel_type,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").in("tunnel_type", ["dnstt_ssh", "slipstream_ssh"]).order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
+      supabase.from("server_profiles").select("id,name,tunnel_type,engine_id,engine_config,host,port,ssh_port,domain,public_key,dns_transport,dns_resolver,ssh_username,slipstream_connection_method,slipstream_socks_username,authoritative_mode,auto_tune,slipstream_keep_alive_interval,slipstream_idle_timeout_seconds,slipstream_congestion_control,slipstream_gso,enabled,access_code_required,access_grace_seconds,sort_order,created_at").not("engine_id", "is", null).order("sort_order", { ascending: true }).order("created_at", { ascending: false }),
       supabase.from("vpn_device_usage_daily").select("bytes_up,bytes_down"),
       supabase.from("vpn_device_sessions").select("id,device_label,device_id,connected_at,disconnected_at,last_seen_at,bytes_up,bytes_down,status,app_version,server_profile_id").order("last_seen_at", { ascending: false }).limit(50),
       supabase.from("vpn_access_settings").select("id,enabled,grace_seconds,updated_at,updated_by").eq("id", 1).maybeSingle(),
@@ -278,11 +284,13 @@ export default function App() {
     setClearSlipstreamSocksPassword(false);
     setFormOpen(true);
   }
-  function openEditProfile(profile: Profile) {
+  async function openEditProfile(profile: Profile) {
     setEditing(profile);
     setForm({
       name: profile.name,
       tunnel_type: profile.tunnel_type,
+      engine_id: profile.engine_id || (profile.tunnel_type === "dnstt_ssh" ? "dnstt" : profile.tunnel_type === "slipstream_ssh" ? "slipstream" : "xray"),
+      engine_config_json: "",
       host: profile.host,
       port: String(profile.port),
       ssh_port: String(profile.ssh_port || 22),
@@ -306,21 +314,37 @@ export default function App() {
     setSlipstreamSocksPassword("");
     setClearSlipstreamSocksPassword(false);
     setFormOpen(true);
+    if ((profile.engine_id || "") === "xray") {
+      const { data: sessionData } = await supabase!.auth.getSession();
+      if (sessionData.session) {
+        try {
+          const response = await fetch(`/api/ssh-secret?profileId=${encodeURIComponent(profile.id)}&secretType=engine_config`, { headers: { Authorization: "Bearer " + sessionData.session.access_token } });
+          const body = await response.json().catch(() => ({}));
+          if (response.ok && body.config) setForm((current) => ({ ...current, engine_config_json: JSON.stringify(body.config, null, 2) }));
+          else setErrorText("Could not load encrypted Xray configuration for editing: " + (body.error || "Unknown error"));
+        } catch (error) { setErrorText("Could not load Xray configuration: " + String(error)); }
+      }
+    }
   }
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
-    if (!form.name.trim() || !form.host.trim()) {
+    if (!form.name.trim() || (!form.host.trim() && form.engine_id !== "xray")) {
       setErrorText("Jaza jina la profile na server host.");
       return;
     }
     const serverPort = Number(form.port);
     const sshPort = Number(form.ssh_port);
-    const useSlipstreamSocks = form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks";
-    if (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 ||
-        (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535))) {
+    const useXray = form.engine_id === "xray";
+    const useSlipstreamSocks = form.engine_id === "slipstream" && form.slipstream_connection_method === "socks";
+    if (!useXray && (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535 ||
+        (!useSlipstreamSocks && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535)))) {
       setErrorText("Port lazima iwe namba kati ya 1 na 65535.");
       return;
+    }
+    if (useXray) {
+      try { const config = JSON.parse(form.engine_config_json); if (!config || typeof config !== "object" || !Array.isArray(config.inbounds) || !config.inbounds.length || !Array.isArray(config.outbounds) || !config.outbounds.length) throw new Error("Xray JSON needs non-empty inbounds and outbounds arrays."); }
+      catch (error) { setErrorText("Invalid Xray JSON: " + String(error)); return; }
     }
     const keepAlive = Number(form.slipstream_keep_alive_interval);
     if (form.tunnel_type === "slipstream_ssh" && (!Number.isInteger(keepAlive) || keepAlive < 1 || keepAlive > 65535)) {
@@ -340,10 +364,12 @@ export default function App() {
     setErrorText("");
     const payload = {
       name: form.name.trim(),
-      tunnel_type: form.tunnel_type,
-      host: form.host.trim(),
-      port: serverPort,
-      ssh_port: useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
+      tunnel_type: useXray ? "engine_custom" : form.tunnel_type,
+      engine_id: form.engine_id,
+      engine_config: {},
+      host: form.host.trim() || "xray-profile",
+      port: useXray ? 443 : serverPort,
+      ssh_port: useXray ? 22 : useSlipstreamSocks ? (Number.isInteger(sshPort) && sshPort >= 1 && sshPort <= 65535 ? sshPort : 22) : sshPort,
       domain: form.domain.trim() || null,
       public_key: form.public_key.trim() || null,
       dns_transport: "udp",
@@ -430,6 +456,23 @@ export default function App() {
       }
     }
 
+    if (useXray && profileId) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData.session) throw new Error("Session imeisha. Ingia tena kuhifadhi Xray profile.");
+        const response = await fetch("/api/ssh-secret", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionData.session.access_token },
+          body: JSON.stringify({ profileId, secretType: "engine_config", password: form.engine_config_json }),
+        });
+        const responseBody = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(responseBody.error || "Encrypted Xray config save failed.");
+      } catch (error) {
+        setBusy(false);
+        setErrorText("Profile imehifadhiwa, lakini Xray configuration haikuhifadhiwa: " + String(error));
+        return;
+      }
+    }
     setBusy(false);
     setFormOpen(false);
     setSshPassword("");
@@ -730,11 +773,8 @@ export default function App() {
             <form onSubmit={saveProfile}>
               <div className="form-grid">
                 <label className="wide">Profile name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: Tanzania Premium 01" required /></label>
-                <label className="wide">Tunnel type<select value={form.tunnel_type} onChange={(e) => setForm({
-                  ...form,
-                  tunnel_type: e.target.value,
-                  authoritative_mode: e.target.value === "slipstream_ssh" ? false : true,
-                })}><option value="dnstt_ssh">DNSTT + SSH</option><option value="slipstream_ssh">Slipstream + SSH</option></select></label>
+                {form.engine_id === "xray" && <label className="wide">Xray JSON configuration<textarea value={form.engine_config_json} onChange={(e) => setForm({ ...form, engine_config_json: e.target.value })} rows={16} placeholder='{"inbounds":[...],"outbounds":[...]}' required /></label>}
+                <label className="wide">Engine<select value={form.engine_id} onChange={(e) => setForm({ ...form, engine_id: e.target.value, tunnel_type: e.target.value === "dnstt" ? "dnstt_ssh" : e.target.value === "slipstream" ? "slipstream_ssh" : "engine_custom", authoritative_mode: e.target.value === "slipstream" ? false : true })}><option value="dnstt">DNSTT + SSH</option><option value="slipstream">Slipstream + SSH</option><option value="xray">Xray Core (JSON)</option></select></label>
                 <label className="wide">Server / Host<input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="server.example.com or IP address" required /></label>
                 <label>Server port<input type="number" min="1" max="65535" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} required /></label>
                 {!(form.tunnel_type === "slipstream_ssh" && form.slipstream_connection_method === "socks") && <label>SSH port<input type="number" min="1" max="65535" value={form.ssh_port} onChange={(e) => setForm({ ...form, ssh_port: e.target.value })} required /></label>}
