@@ -4,7 +4,7 @@ import "./cloud-config-landing.css";
 export default function CloudConfigLanding() {
   const [copied, setCopied] = useState(false);
   const link = window.location.href;
-  const id = window.location.pathname.split("/").filter(Boolean).at(-1) || "";
+  const id = window.location.pathname.split("/").filter(Boolean).slice(-1)[0] || "";
 
   async function copyLink() {
     try {
