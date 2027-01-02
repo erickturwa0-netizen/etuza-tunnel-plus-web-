@@ -10,5 +10,11 @@
     "api/telegram-channel-import.js": {
       "maxDuration": 300
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/c/:id",
+      "destination": "/"
+    }
+  ]
 }
