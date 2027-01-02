@@ -1,0 +1,118 @@
+.cloud-landing {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px 18px;
+  color: #eef4ff;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(32, 113, 197, .2), transparent 42%),
+    #080d17;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.cloud-landing-card {
+  width: min(100%, 520px);
+  padding: clamp(24px, 5vw, 42px);
+  border: 1px solid rgba(148, 183, 226, .2);
+  border-radius: 24px;
+  background: rgba(15, 25, 41, .96);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .35);
+}
+.cloud-landing-icon {
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  color: #77c8ff;
+  border: 1px solid rgba(119, 200, 255, .25);
+  border-radius: 17px;
+  background: rgba(43, 134, 200, .12);
+}
+.cloud-landing-icon svg { width: 30px; height: 30px; }
+.cloud-landing-eyebrow {
+  margin: 24px 0 8px;
+  color: #81caff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .16em;
+}
+.cloud-landing h1 {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(30px, 7vw, 42px);
+  line-height: 1.08;
+  letter-spacing: -.04em;
+}
+.cloud-landing-intro {
+  margin: 15px 0 24px;
+  color: #b6c4d8;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.cloud-landing-steps {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 24px;
+}
+.cloud-landing-steps > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid rgba(148, 183, 226, .12);
+  border-radius: 13px;
+  background: rgba(255,255,255,.025);
+}
+.cloud-landing-steps span {
+  flex: 0 0 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #06101b;
+  background: #83ceff;
+  font-size: 12px;
+  font-weight: 800;
+}
+.cloud-landing-steps p {
+  margin: 2px 0 0;
+  color: #c3d0e1;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cloud-landing-steps strong { color: #f5f8ff; }
+.cloud-landing-copy {
+  width: 100%;
+  min-height: 50px;
+  border: 0;
+  border-radius: 12px;
+  color: #06101b;
+  background: #83ceff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 850;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+.cloud-landing-copy:hover { background: #a4ddff; }
+.cloud-landing-id {
+  margin: 13px 0 0;
+  color: #8094af;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.cloud-landing-note {
+  margin: 18px 0;
+  padding: 12px 13px;
+  border-left: 3px solid #388ac5;
+  border-radius: 0 9px 9px 0;
+  color: #9fb0c6;
+  background: rgba(56,138,197,.08);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.cloud-landing-home {
+  color: #87cfff;
+  font-size: 12px;
+  text-decoration: none;
+}
+.cloud-landing-home:hover { text-decoration: underline; }
